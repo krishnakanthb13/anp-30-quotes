@@ -75,6 +75,7 @@ describe("api/quotes.js", () => {
 
       const quote = await fetchRandomQuote(QUOTE_PROVIDERS.DUMMY);
       expect(quote).toEqual({ text: "Talk is cheap.", author: "Linus Torvalds", source: "DummyJSON" });
+      expect(global.fetch.mock.calls[0][1].headers.Accept).toBe("application/json");
     });
 
     test("calls the www Stoic host directly (no CORS-blocking redirect)", async () => {
@@ -102,6 +103,28 @@ describe("api/quotes.js", () => {
       global.fetch = jest.fn().mockResolvedValue({ ok: true, json: async () => ({ unexpected: true }) });
 
       await expect(fetchRandomQuote(QUOTE_PROVIDERS.DUMMY)).rejects.toThrow("unexpected payload");
+    });
+
+    test("throws a readable error when the body is not JSON", async () => {
+      global.fetch = jest.fn().mockResolvedValue({
+        ok: true,
+        json: async () => {
+          throw new SyntaxError("Unexpected token < in JSON");
+        }
+      });
+
+      await expect(fetchRandomQuote(QUOTE_PROVIDERS.DUMMY)).rejects.toThrow("unexpected response");
+    });
+
+    test("rejects a downgraded redirect even when the response is an error", async () => {
+      global.fetch = jest.fn().mockResolvedValue({
+        ok: false,
+        status: 404,
+        url: "http://www.stoic-quotes.com/api/quote",
+        json: async () => ({})
+      });
+
+      await expect(fetchRandomQuote(QUOTE_PROVIDERS.STOIC)).rejects.toThrow(/non-HTTPS/);
     });
 
     test("wraps a network failure into a readable error", async () => {

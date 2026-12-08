@@ -30,6 +30,19 @@ describe("utils/security.js", () => {
       expect(sanitizeInline("a\u0000b\u0007c")).toBe("a b c");
     });
 
+    test("strips soft hyphens and BOMs without leaving gaps", () => {
+      expect(sanitizeInline("co\u00ADoperate")).toBe("cooperate");
+      expect(sanitizeInline("\uFEFFquote")).toBe("quote");
+    });
+
+    test("strips the Arabic letter mark and Mongolian vowel separator", () => {
+      expect(sanitizeInline("a\u061Cb\u180Ec")).toBe("abc");
+    });
+
+    test("keeps zero-width joiner and non-joiner so emoji and scripts survive", () => {
+      expect(sanitizeInline("a\u200Db\u200Cc")).toBe("a\u200Db\u200Cc");
+    });
+
     test("strips bidi override characters used for Trojan Source attacks", () => {
       expect(sanitizeInline("quote\u202Egnp.exe")).toBe("quote gnp.exe");
     });
@@ -50,6 +63,11 @@ describe("utils/security.js", () => {
 
     test("leaves short text untouched", () => {
       expect(sanitizeInline("short", 50)).toBe("short");
+    });
+
+    test("returns an empty string when the cap is zero or negative", () => {
+      expect(sanitizeInline("abc", 0)).toBe("");
+      expect(sanitizeInline("abc", -5)).toBe("");
     });
 
     test("returns an empty string for non-strings", () => {

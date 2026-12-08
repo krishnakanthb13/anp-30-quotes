@@ -210,6 +210,10 @@ describe("quotes.js plugin entry point", () => {
       const [, options] = app.prompt.mock.calls[0];
       const types = options.inputs.map((i) => i.type);
       expect(types).toEqual(["select", "select", "text", "checkbox"]);
+
+      const modelValues = options.inputs[0].options.map((o) => o.value);
+      expect(modelValues).not.toContain("gemini-2.5-flash-lite");
+      expect(modelValues).not.toContain("gemini-3.6-flash");
     });
 
     test("requests structured fields rather than formatted markdown", async () => {
@@ -337,10 +341,34 @@ describe("quotes.js plugin entry point", () => {
       expect(app.navigate).not.toHaveBeenCalled();
 
       const [message, options] = app.alert.mock.calls.at(-1);
-      expect(message).toContain("Could not save the generated quote.");
+      expect(message).toContain("Could not write the quote into the new note (note-uuid).");
       expect(message).toContain("note write failed");
       expect(message).not.toContain("\n# injected");
       expect(options).toEqual({ preface: "Quotes" });
+    });
+
+    test("reports a note-creation failure distinctly", async () => {
+      global.fetch = mockGeminiJson(NOTE_FIELDS);
+      const app = createMockApp();
+      app.prompt.mockResolvedValue([DEFAULT_GEMINI_MODEL, "Love", "", false]);
+      app.createNote.mockRejectedValue(new Error("quota exceeded"));
+
+      await plugin.appOption["AI Quote Note"](app);
+
+      expect(app.insertNoteContent).not.toHaveBeenCalled();
+      expect(app.alert.mock.calls.at(-1)[0]).toContain("Could not create the quote note.");
+    });
+
+    test("reports a navigation failure as saved instead of losing the note", async () => {
+      global.fetch = mockGeminiJson(NOTE_FIELDS);
+      const app = createMockApp();
+      app.prompt.mockResolvedValue([DEFAULT_GEMINI_MODEL, "Love", "", false]);
+      app.navigate.mockRejectedValue(new Error("offline"));
+
+      await plugin.appOption["AI Quote Note"](app);
+
+      expect(app.insertNoteContent).toHaveBeenCalled();
+      expect(app.alert.mock.calls.at(-1)[0]).toContain("Quote saved, but the note could not be opened.");
     });
   });
 });

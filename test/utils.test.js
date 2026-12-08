@@ -4,11 +4,15 @@ import {
   buildStructuredQuotePrompt,
   buildInlineQuotePrompt,
   buildGenreInputs,
+  buildModelOptions,
   resolveTopic,
   pickRandomTopic,
   CUSTOM_GENRE,
+  DEFAULT_GEMINI_MODEL,
   DEFAULT_TOPIC,
+  GEMINI_MODELS,
   GENRES,
+  NO_PROSE_FALLBACK,
   TOPIC_POOL
 } from "../lib/constants.js";
 
@@ -107,6 +111,21 @@ describe("constants prompts and genre inputs", () => {
     }
   });
 
+  test("pickRandomTopic clamps out-of-range random sources", () => {
+    expect(pickRandomTopic(() => 1.5)).toBe(TOPIC_POOL[TOPIC_POOL.length - 1]);
+    expect(pickRandomTopic(() => -1)).toBe(TOPIC_POOL[0]);
+  });
+
+  test("model options hide retired and shutting-down models", () => {
+    const options = buildModelOptions();
+    const values = options.map((option) => option.value);
+
+    expect(values).not.toContain("gemini-2.5-flash-lite");
+    expect(values).not.toContain("gemini-3.6-flash");
+    expect(values).toContain(DEFAULT_GEMINI_MODEL);
+    expect(options).toHaveLength(GEMINI_MODELS.filter((model) => !model.legacy).length);
+  });
+
   test("resolveTopic prefers the custom requirement", () => {
     expect(resolveTopic(CUSTOM_GENRE, "quotes about rain")).toBe("quotes about rain");
     expect(resolveTopic("Love", "quotes about rain")).toBe("quotes about rain");
@@ -131,6 +150,11 @@ describe("constants prompts and genre inputs", () => {
   test("resolveTopic tolerates non-string selections instead of throwing", () => {
     expect(TOPIC_POOL).toContain(resolveTopic(42, null, () => 0));
     expect(resolveTopic("Love", 42)).toBe("Love");
+  });
+
+  test("resolveTopic sanitizes and caps the custom requirement", () => {
+    expect(resolveTopic("Love", "multi\nline # heading")).toBe("multi line # heading");
+    expect(resolveTopic("Love", "x".repeat(500)).length).toBeLessThanOrEqual(120);
   });
 });
 
@@ -201,6 +225,17 @@ describe("renderQuoteNote", () => {
 
   test("falls back to the default topic for a blank heading", () => {
     expect(renderQuoteNote({ ...fields, topic: "  " })).toContain(`### ${DEFAULT_TOPIC}`);
+  });
+
+  test("falls back to Unknown when the author is blank", () => {
+    expect(renderQuoteNote({ ...fields, author: "  " })).toContain("> — **Unknown**");
+  });
+
+  test("renders a placeholder when meaning or why is empty", () => {
+    const md = renderQuoteNote({ ...fields, meaning: "", why: "   " });
+
+    expect(md).toContain(`- **Meaning**\n  - ${NO_PROSE_FALLBACK}`);
+    expect(md).toContain(`- **Why**\n  - ${NO_PROSE_FALLBACK}`);
   });
 
   test("tolerates a non-string topic and non-string steps instead of throwing", () => {

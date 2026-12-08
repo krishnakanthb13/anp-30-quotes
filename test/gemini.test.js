@@ -118,7 +118,7 @@ describe("api/gemini.js", () => {
 
       const body = JSON.parse(init.body);
       expect(body.contents[0].parts[0].text).toBe("Give me a quote");
-      expect(body.safetySettings).toHaveLength(2);
+      expect(body.safetySettings).toHaveLength(4);
       expect(body.generationConfig.responseMimeType).toBeUndefined();
     });
 
@@ -171,6 +171,45 @@ describe("api/gemini.js", () => {
       await expect(generateContent({ apiKey: "k", model: "gemini-3.1-flash-lite", prompt: "hi" })).rejects.toThrow(
         /empty response/
       );
+    });
+
+    test("explains an empty response caused by the output token limit", async () => {
+      global.fetch = jest.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        json: async () => ({ candidates: [{ finishReason: "MAX_TOKENS", content: { parts: [] } }] })
+      });
+
+      await expect(generateContent({ apiKey: "k", model: "m", prompt: "hi" })).rejects.toThrow(/output token limit/);
+    });
+
+    test("explains an empty response blocked mid-generation", async () => {
+      global.fetch = jest.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        json: async () => ({ candidates: [{ finishReason: "SAFETY", content: { parts: [] } }] })
+      });
+
+      await expect(generateContent({ apiKey: "k", model: "m", prompt: "hi" })).rejects.toThrow(
+        /blocked this response \(SAFETY\)/
+      );
+    });
+
+    test("reports a body read that stalls past the timeout as a 504", async () => {
+      const abort = Object.assign(new Error("The operation was aborted."), { name: "AbortError" });
+      global.fetch = jest.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        json: async () => {
+          throw abort;
+        }
+      });
+
+      const err = await generateContent({ apiKey: "k", model: "m", prompt: "hi", timeoutMs: 250 }).catch((e) => e);
+
+      expect(err).toBeInstanceOf(GeminiError);
+      expect(err.status).toBe(504);
+      expect(err.message).toMatch(/did not respond within/);
     });
 
     test("does not leak the API key into the endpoint URL", async () => {
@@ -255,8 +294,8 @@ describe("api/gemini.js", () => {
   });
 
   describe("isRetryable", () => {
-    test("retries overload, throttling, and server errors", () => {
-      for (const status of [429, 500, 502, 503, 504]) {
+    test("retries overload, throttling, server errors, and network failures", () => {
+      for (const status of [0, 429, 500, 502, 503, 504]) {
         expect(isRetryable(new GeminiError("x", status))).toBe(true);
       }
     });
@@ -290,6 +329,34 @@ describe("api/gemini.js", () => {
       expect(text).toBe("recovered");
       expect(global.fetch).toHaveBeenCalledTimes(2);
       expect(global.fetch.mock.calls.every(([url]) => url.includes("gemini-3.1-flash-lite"))).toBe(true);
+    });
+
+    test("retries a network failure on the same model and then succeeds", async () => {
+      global.fetch = jest
+        .fn()
+        .mockRejectedValueOnce(new Error("connect ECONNREFUSED"))
+        .mockResolvedValueOnce(ok("recovered"));
+
+      const text = await generateContentWithRetry({
+        apiKey: "k",
+        prompt: "hi",
+        models: ["gemini-3.1-flash-lite"],
+        attempts: 2,
+        retryDelayMs: 0
+      });
+
+      expect(text).toBe("recovered");
+      expect(global.fetch).toHaveBeenCalledTimes(2);
+    });
+
+    test("rejects an empty model list with a clear error", async () => {
+      global.fetch = jest.fn();
+
+      await expect(
+        generateContentWithRetry({ apiKey: "k", prompt: "hi", models: [], attempts: 2, retryDelayMs: 0 })
+      ).rejects.toThrow(/No Gemini models configured/);
+
+      expect(global.fetch).not.toHaveBeenCalled();
     });
 
     test("falls back to the next Flash Lite model when the first stays overloaded", async () => {
@@ -393,7 +460,7 @@ describe("api/gemini.js", () => {
       });
 
       const body = JSON.parse(global.fetch.mock.calls[0][1].body);
-      expect(body.generationConfig.maxOutputTokens).toBe(256);
+      expect(body.generationConfig.maxOutputTokens).toBe(512);
     });
 
     test("throws on non-JSON output", async () => {
@@ -445,6 +512,69 @@ describe("api/gemini.js", () => {
       });
 
       expect(result.author).toBe("Unknown");
+    });
+
+    test("sanitizes the quote and author so model output cannot inject markdown", async () => {
+      global.fetch = jest.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          candidates: [
+            { content: { parts: [{ text: JSON.stringify({ quote: "Line one\n# Injected heading", author: "X\nY" }) }] } }
+          ]
+        })
+      });
+
+      const result = await generateStructuredQuote({
+        apiKey: "k",
+        model: "gemini-3.1-flash-lite",
+        prompt: "hi",
+        responseSchema: INLINE_QUOTE_SCHEMA
+      });
+
+      expect(result.quote).toBe("Line one # Injected heading");
+      expect(result.author).toBe("X Y");
+    });
+
+    test("caps oversized quote and author fields", async () => {
+      global.fetch = jest.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          candidates: [
+            { content: { parts: [{ text: JSON.stringify({ quote: "q".repeat(900), author: "a".repeat(200) }) }] } }
+          ]
+        })
+      });
+
+      const result = await generateStructuredQuote({
+        apiKey: "k",
+        model: "gemini-3.1-flash-lite",
+        prompt: "hi",
+        responseSchema: INLINE_QUOTE_SCHEMA
+      });
+
+      expect(result.quote.length).toBeLessThanOrEqual(500);
+      expect(result.author.length).toBeLessThanOrEqual(80);
+    });
+
+    test("parses a code-fenced JSON response", async () => {
+      global.fetch = jest.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          candidates: [{ content: { parts: [{ text: '```json\n{"quote":"hi","author":"me"}\n```' }] } }]
+        })
+      });
+
+      const result = await generateStructuredQuote({
+        apiKey: "k",
+        model: "gemini-3.1-flash-lite",
+        prompt: "hi",
+        responseSchema: INLINE_QUOTE_SCHEMA
+      });
+
+      expect(result).toEqual({ quote: "hi", author: "me" });
     });
   });
 
@@ -544,6 +674,46 @@ describe("api/gemini.js", () => {
       });
 
       expect(result.implementation).toEqual(["Do it."]);
+    });
+
+    test("sanitizes and caps every field before returning it", async () => {
+      global.fetch = jest.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      quote: "Line one\n# Injected",
+                      author: "A\nB",
+                      meaning: "One line.\n- Injected bullet",
+                      implementation: ["Step\n# Injected", "x".repeat(900)],
+                      why: "Because.\n> Injected quote"
+                    })
+                  }
+                ]
+              }
+            }
+          ]
+        })
+      });
+
+      const result = await generateStructuredFields({
+        apiKey: "k",
+        fields: NOTE_FIELDS,
+        responseSchema: EXTENDED_QUOTE_SCHEMA,
+        prompt: "hi"
+      });
+
+      expect(result.quote).toBe("Line one # Injected");
+      expect(result.author).toBe("A B");
+      for (const value of [result.quote, result.author, result.meaning, result.why, ...result.implementation]) {
+        expect(value).not.toContain("\n");
+      }
+      expect(result.implementation[1].length).toBeLessThanOrEqual(800);
     });
 
     test("yields an empty array when implementation is missing", async () => {
