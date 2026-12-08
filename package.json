@@ -1,6 +1,6 @@
 {
   "name": "anp-30-quotes",
-  "version": "0.0.1",
+  "version": "0.0.13",
   "description": "Quotes - Amplenote plugin for free random quotes (DummyJSON, Stoic Quotes) and AI-generated quote notes powered by Gemini.",
   "main": "quotes.js",
   "type": "module",

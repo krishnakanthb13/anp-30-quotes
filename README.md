@@ -4,6 +4,8 @@ Amplenote plugin with three insert-at-cursor quote actions and one AI note gener
 
 > **Free quotes** (DummyJSON, Stoic Quotes) need no key. **AI quotes** need a Gemini API key and return structured fields rendered by the plugin, so the note layout is identical across every model.
 >
+> 🚀 **1-Click Install**: [Amplenote Plugin Directory](https://www.amplenote.com/plugins/LK2Sj1fyK1kgLPccVR6uKdVu) · 🎥 **Video Walkthrough**: [Watch on YouTube](https://youtu.be/9dArdpEwLwI)
+>
 > 📄 **Technical details**: [CODE_DOCUMENTATION.md](CODE_DOCUMENTATION.md) · **Design rationale**: [DESIGN_PHILOSOPHY.md](DESIGN_PHILOSOPHY.md) · **Security audit**: [SECURITY.md](SECURITY.md) · **Code audit**: [ds.md](ds.md)
 
 | Command | Type | What it does |
@@ -28,6 +30,12 @@ All three `insertText` actions insert a plain blockquote with just the quote and
 | `Gemini API Key` | Only for **AI Quote** and **AI Quote Note** | Google AI Studio key ([get one](https://aistudio.google.com/app/apikey)). The free providers need no key. |
 
 ## Install
+
+### Option 1 — 1-Click Install (Recommended)
+
+Install directly from the [Amplenote Plugin Directory](https://www.amplenote.com/plugins/LK2Sj1fyK1kgLPccVR6uKdVu), or watch the [YouTube walkthrough](https://youtu.be/9dArdpEwLwI) for a guided tour.
+
+### Option 2 — Manual Install
 
 1. Create a note named **Quotes Plugin**.
 2. Add a metadata table at the top of the note:
