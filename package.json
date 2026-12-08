@@ -1,7 +1,7 @@
 {
   "name": "anp-30-quotes",
   "version": "0.0.1",
-  "description": "Quotes - Amplenote plugin for free random quotes (DummyJSON, RealInspire) and AI-generated quote notes powered by Gemini.",
+  "description": "Quotes - Amplenote plugin for free random quotes (DummyJSON, Stoic Quotes) and AI-generated quote notes powered by Gemini.",
   "main": "quotes.js",
   "type": "module",
   "scripts": {
@@ -15,7 +15,7 @@
     "gemini",
     "ai",
     "dummyjson",
-    "realinspire"
+    "stoic-quotes"
   ],
   "author": "Krishna Kanth B",
   "license": "GPL-3.0-or-later"
