@@ -8,71 +8,77 @@ Command : node --experimental-vm-modules node_modules/jest/bin/jest.js anp-30-qu
 METRICS
 -------
   Total test suites   : 6      [OK]
-  Total tests         : 156
-  Passed              : 156    [OK]
+  Total tests         : 178
+  Passed              : 178    [OK]
   Failed              : 0      [OK]
   Skipped             : 0
-  Statements covered  : 99.28%
-  Branch covered      : 92.81%
+  Statements covered  : 99.04%
+  Branch covered      : 93.67%
   Lines covered       : 100%
   Confidence Score    : 9/10
   Regression Coverage : Yes
 
 SUITE BREAKDOWN
 ---------------
-  gemini.test.js       44   REST client, retry/fallback, structured output, redirect+timeout
-  utils.test.js        30   Datetime stamp, note title, markdown render, genres, prompts
-  plugin.test.js       24   Plugin entry: 3 insertText actions + AI Quote Note
+  gemini.test.js       53   REST client, retry/fallback, structured output, redirect+timeout
+  utils.test.js        35   Datetime stamp, note title, markdown render, genres, prompts
+  plugin.test.js       26   Plugin entry: 3 insertText actions + AI Quote Note
+  security.test.js     23   sanitizeInline, trimText, assertSecureResponseUrl
+  quotes.test.js       20   Provider parsers, fetchRandomQuote, sanitizing, timeouts
   amplenote.test.js    21   app.* wrappers, requireApiKey, insertMarkdownOrFallback
-  security.test.js     19   sanitizeInline, trimText, assertSecureResponseUrl
-  quotes.test.js       18   Provider parsers, fetchRandomQuote, sanitizing, timeouts
 
 COVERAGE BY FILE
 ----------------
   quotes.js                          100.00% stmts  100.00% branch  100.00% lines
   lib/constants.js                   100.00% stmts  100.00% branch  100.00% lines
   lib/api/amplenote.js               100.00% stmts  100.00% branch  100.00% lines
-  lib/api/gemini.js                   98.92% stmts   93.84% branch  100.00% lines
-  lib/api/quotes.js                   96.55% stmts   96.15% branch  100.00% lines
+  lib/api/gemini.js                   99.06% stmts   95.83% branch  100.00% lines
+  lib/api/quotes.js                   93.93% stmts   92.85% branch  100.00% lines
   lib/api/index.js                     0.00% stmts    0.00% branch    0.00% lines  (re-export barrel only)
-  lib/features/aiQuote.js            100.00% stmts   80.00% branch  100.00% lines
+  lib/features/aiQuote.js            100.00% stmts   83.33% branch  100.00% lines
   lib/features/inlineAiQuote.js      100.00% stmts   75.00% branch  100.00% lines
   lib/features/randomQuote.js        100.00% stmts   50.00% branch  100.00% lines
   lib/utils/datetime.js              100.00% stmts   75.00% branch  100.00% lines
-  lib/utils/markdown.js              100.00% stmts   88.88% branch  100.00% lines
+  lib/utils/markdown.js              100.00% stmts   94.11% branch  100.00% lines
   lib/utils/security.js              100.00% stmts  100.00% branch  100.00% lines
 
-WHAT THIS PASS ADDED
---------------------
-  Coverage before: 96.37% statements / 86.82% branches
-  Coverage after : 99.28% statements / 92.81% branches / 100% lines
+REGRESSION COVERAGE
+-------------------
+  Each documented past defect has a guarding test, including (new this pass):
+  - Network failures (status 0) not retried despite docs  -> retries a network failure on the same model and then succeeds
+  - Gemini output injecting markdown into the note        -> sanitizes the quote and author so model output cannot inject markdown
+  - Custom requirement reaching prompt/title uncapped     -> resolveTopic sanitizes and caps the custom requirement
+  - Body read escaping the request timeout                -> reports a body read that stalls past the timeout as a 504
+  - MAX_TOKENS truncation reported as "empty response"    -> explains an empty response caused by the output token limit
+  - Retired models selectable in the picker               -> model options hide retired and shutting-down models
+  - Raw SyntaxError surfacing on a non-JSON body          -> throws a readable error when the body is not JSON
+  - Downgrade check losing to the HTTP status check       -> rejects a downgraded redirect even when the response is an error
+  - Misleading "could not save" on create/navigate fail   -> reports a note-creation failure distinctly / reports a navigation failure as saved
 
-  - test/amplenote.test.js (NEW, 21 tests): the app.* wrapper layer had no test file at all, and insertMarkdownOrFallback is the regression-prone seam (replaceSelection vs the raw-string fallback that Amplenote backslash-escapes), so it now carries 7 targeted tests including throw-fallback and this-binding.
-  - Gemini AbortError -> 504 timeout branch was completely uncovered; it is now tested, along with the assertion that a timeout is isRetryable so a fallback model is tried.
-  - Gemini network failure -> status 0 branch, including sanitizing of the message.
-  - Unparsable response body (response.json() throwing) swallowed to data = null.
-  - Empty quote guard in generateStructuredFields.
-  - fetchRandomQuote AbortError branch, naming the provider.
-  - Note-write failure: createNote succeeds but insertNoteContent throws.
+AUDIT #3 PASS (2026-12-08) — FULL-CODE AUDIT FIXES
+--------------------------------------------------
+  A full code audit (ds.md) found 3 bugs, 9 edge cases, and 7 consistency issues. All fixed, every fix guarded by a regression test. Highlights:
 
-DEFECTS FIXED IN THIS PASS
---------------------------
-  Three real bugs, each guarded by a test and each verified load-bearing by reverting the fix and confirming the tests fail.
+  - Network failures retried again: RETRYABLE_STATUSES now includes status 0, matching the documented behaviour and letting transient transport blips survive the fallback chain.
+  - Model output sanitized like provider output: every structured field goes through sanitizeInline() with per-field caps; the resolved topic is sanitized and capped (120) before it reaches the prompt, note title, heading, or footer.
+  - Timeout now covers the body read: a stalled body aborts as a 504 instead of hanging.
+  - Diagnosed empty responses: finishReason MAX_TOKENS and mid-generation safety blocks get their own messages; inline token budget raised 256 -> 512.
+  - Fenced-JSON tolerance: a ```json wrapper no longer fails the run as "not valid JSON".
+  - Partial-failure states corrected: note-create, note-write, and navigation failures report distinctly; a write failure names the created note UUID; a navigation failure says saved.
+  - Retired models (legacy: true) hidden from the picker.
+  - All four harm categories set to BLOCK_LOW_AND_ABOVE.
+  - Sanitizer hardening: soft hyphen, BOM, Arabic letter mark, Mongolian vowel separator stripped without gaps; zero-width joiner/non-joiner preserved; maxLength <= 0 returns "".
+  - Sentence splitting no longer uses regex lookbehind (parse-time failure on older Safari).
+  - Empty model list rejects with a clear error.
+  - package.json metadata updated: dead RealInspire references removed.
 
-  1. getApiKey() threw on a non-string setting   (lib/api/amplenote.js:22)
-     The setting is hand-editable, so it is not guaranteed to be a string; the old (42 || "").trim() threw a TypeError that surfaced as an unhandled error from every AI action instead of the "No Gemini API key found" alert. Now typeof-guarded.
-
-  2. sanitizeInline() split surrogate pairs   (lib/utils/security.js:31)
-     Truncating with .slice() cut emoji and other astral characters in half, producing lone surrogates (mojibake). Now slices on code points via Array.from().
-
-  3. .trim() on user-editable strings   (resolveTopic, buildNoteTitle, renderQuoteNote, buildQuoteNoteMarkdown, toSentences)
-     Same hazard as #1: a non-string genre, topic, or note body would throw inside a pure helper. All now use the shared trimText(), which returns "" so the caller's existing fallback takes over.
-
-     Note: genre/custom come from a select/text prompt and the body from the model, so reaching this needs a malformed payload rather than a normal action. Fixed anyway because the failure mode is silent — the note simply never appears.
+PREVIOUS PASSES
+---------------
+  The earlier gap-filling pass added test/amplenote.test.js (21 tests) and covered the Gemini timeout/network branches, unparsable bodies, empty-quote guards, and the note-write failure path. It fixed three defects: getApiKey() throwing on non-string settings, sanitizeInline() splitting surrogate pairs, and raw .trim() on user-editable strings across the formatting path.
 
 NOTES
 -----
-  - 156 tests, all passing. No test.failing remains; the defect it tracked is fixed and the assertion is now part of the normal suite.
-  - Remaining uncovered branches are || fallbacks for already-handled states (aiQuote.js:45,75; gemini.js:162,235-236,278), a defensive randomQuote.js:26 branch, and datetime.js:16 zero-padding.
+  - 178 tests, all passing. No test.failing remains.
+  - Remaining uncovered branches are ||/?? fallbacks for already-handled states, the defensive alert branches in randomQuote.js/inlineAiQuote.js, and datetime.js:16 zero-padding.
   - lib/utils/security.js is 100% statements, branches, functions, and lines.
   - Commit test/ — these files are the source of truth before bundling.

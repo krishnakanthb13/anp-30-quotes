@@ -1,137 +1,110 @@
-(node:5928) ExperimentalWarning: VM Modules is an experimental feature and might change at any time
-(Use `node --trace-warnings ...` to show where the warning was created)
-(node:15504) ExperimentalWarning: VM Modules is an experimental feature and might change at any time
+(node:12588) ExperimentalWarning: VM Modules is an experimental feature and might change at any time
 (Use `node --trace-warnings ...` to show where the warning was created)
 PASS anp-30-quotes/test/security.test.js
   utils/security.js
     trimText
-      √ trims a string (17 ms)
+      √ trims a string (45 ms)
       √ returns an empty string for non-strings instead of throwing (2 ms)
       √ preserves an already-empty string
     sanitizeInline
       √ collapses newlines so text cannot start a new markdown block (1 ms)
       √ collapses carriage returns and tabs (1 ms)
       √ strips control characters (1 ms)
-      √ strips bidi override characters used for Trojan Source attacks
-      √ strips line and paragraph separators (1 ms)
+      √ strips soft hyphens and BOMs without leaving gaps
+      √ strips the Arabic letter mark and Mongolian vowel separator
+      √ keeps zero-width joiner and non-joiner so emoji and scripts survive (1 ms)
+      √ strips bidi override characters used for Trojan Source attacks (1 ms)
+      √ strips line and paragraph separators
       √ trims surrounding whitespace
-      √ truncates to the cap with an ellipsis (1 ms)
+      √ truncates to the cap with an ellipsis (4 ms)
       √ leaves short text untouched
+      √ returns an empty string when the cap is zero or negative (1 ms)
       √ returns an empty string for non-strings (1 ms)
-      √ keeps multi-byte characters intact (2 ms)
-      √ never splits an emoji surrogate pair when truncating (2 ms)
-      √ counts astral characters as one code point (1 ms)
+      √ keeps multi-byte characters intact (1 ms)
+      √ never splits an emoji surrogate pair when truncating (3 ms)
+      √ counts astral characters as one code point
     assertSecureResponseUrl
       √ accepts an https final URL
-      √ rejects a redirect that downgraded to http (18 ms)
-      √ rejects an unparsable final URL (1 ms)
-      √ ignores a response without a url (test doubles)
+      √ rejects a redirect that downgraded to http (14 ms)
+      √ rejects an unparsable final URL (22 ms)
+      √ ignores a response without a url (test doubles) (4 ms)
 
-(node:3348) ExperimentalWarning: VM Modules is an experimental feature and might change at any time
+(node:17204) ExperimentalWarning: VM Modules is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:16596) ExperimentalWarning: VM Modules is an experimental feature and might change at any time
 (Use `node --trace-warnings ...` to show where the warning was created)
 PASS anp-30-quotes/test/amplenote.test.js
   api/amplenote.js
     getApiKey
-      √ returns the trimmed key from settings (17 ms)
+      √ returns the trimmed key from settings (66 ms)
       √ returns an empty string when the setting is absent
       √ returns an empty string when app or settings is missing (1 ms)
       √ returns an empty string for a non-string setting (1 ms)
     requireApiKey
-      √ returns the key without alerting when present (2 ms)
+      √ returns the key without alerting when present (4 ms)
       √ alerts once with the plugin preface and returns null when missing (4 ms)
       √ treats a non-string setting as missing instead of throwing (1 ms)
     alert
       √ forwards the message and options to app.alert (1 ms)
       √ defaults options to an empty object when omitted (1 ms)
     prompt
-      √ forwards the options and returns the collected values (1 ms)
-      √ returns null when the user cancels
+      √ forwards the options and returns the collected values (2 ms)
+      √ returns null when the user cancels (1 ms)
     createNote
-      √ forwards the name and tags and returns the uuid (1 ms)
+      √ forwards the name and tags and returns the uuid
     insertNoteContent
       √ appends at the end of the note (1 ms)
     openNote
       √ navigates to the note URL
     insertMarkdownOrFallback
-      √ prefers replaceSelection and returns null on success (1 ms)
-      √ binds replaceSelection to the context object (1 ms)
-      √ returns the markdown when replaceSelection reports false
-      √ treats a non-false resolution (undefined) as success
-      √ falls back to the markdown when replaceSelection throws (1 ms)
+      √ prefers replaceSelection and returns null on success
+      √ binds replaceSelection to the context object
+      √ returns the markdown when replaceSelection reports false (1 ms)
+      √ treats a non-false resolution (undefined) as success (1 ms)
+      √ falls back to the markdown when replaceSelection throws (6 ms)
       √ falls back when the host exposes no context
-      √ falls back when replaceSelection is not a function
-
-PASS anp-30-quotes/test/utils.test.js
-  utils/datetime.js
-    √ formats a compact YYMMDD_HHMMSS stamp (2 ms)
-    √ zero-pads single-digit months, days, and times (1 ms)
-    √ builds a topic + stamp note title (1 ms)
-    √ falls back to the default topic when the topic is blank (1 ms)
-    √ falls back instead of throwing when the topic is not a string
-  utils/markdown.js
-    √ builds a blockquote card with just quote and author (1 ms)
-    √ does not include a provider or source line
-    √ appends topic, mode, and model to the generated note (4 ms)
-    √ defaults the footer topic when none is given (1 ms)
-  constants prompts and genre inputs
-    √ structured prompt names the concrete topic and requests every field (1 ms)
-    √ structured prompt asks for brevity when keepSimple is set
-    √ inline prompt asks only for a quote and its attribution (1 ms)
-    √ genre inputs expose a dropdown and a custom text field (1 ms)
-    √ topic pool excludes the Random Topic placeholder
-    √ pickRandomTopic always returns a concrete genre (1 ms)
-    √ resolveTopic prefers the custom requirement (1 ms)
-    √ resolveTopic uses the dropdown when no custom text is given
-    √ Random Topic resolves to a real genre instead of the placeholder (1 ms)
-    √ an empty or custom-only selection also picks a real genre
-    √ resolveTopic tolerates non-string selections instead of throwing
-  renderQuoteNote
-    √ renders the quote and author as a blockquote (1 ms)
-    √ renders only the analysis sections as bold parent bullets (1 ms)
-    √ nests content as sub-bullets under its parent (1 ms)
-    √ splits prose fields into one sub-bullet per sentence
-    √ keeps a single-sentence field as one sub-bullet (1 ms)
-    √ accepts a flat string for implementation
-    √ drops empty implementation steps (1 ms)
-    √ never inherits a model-formatted list or heading
-    √ falls back to the default topic for a blank heading
-    √ tolerates a non-string topic and non-string steps instead of throwing
+      √ falls back when replaceSelection is not a function (1 ms)
 
 PASS anp-30-quotes/test/gemini.test.js
   api/gemini.js
     model catalog
-      √ uses real Gemini API model ids (3 ms)
-      √ flags retired models as legacy
+      √ uses real Gemini API model ids (7 ms)
+      √ flags retired models as legacy (1 ms)
     extractText
-      √ returns the first text part
-      √ returns an empty string when there is no candidate (1 ms)
+      √ returns the first text part (1 ms)
+      √ returns an empty string when there is no candidate (2 ms)
     describeError
       √ explains auth failures (1 ms)
       √ explains rate limits
       √ surfaces the API message (1 ms)
-      √ collapses and caps an upstream message before it reaches an alert (1 ms)
-      √ ignores a non-string upstream message (1 ms)
+      √ collapses and caps an upstream message before it reaches an alert (2 ms)
+      √ ignores a non-string upstream message
       √ sanitizes the block reason
     generateContent
-      √ throws without an API key (12 ms)
+      √ throws without an API key (15 ms)
       √ posts to the model endpoint with the key header and returns text (3 ms)
       √ requests JSON output when a response schema is supplied (1 ms)
       √ throws a readable error on a rejected request (1 ms)
-      √ throws when a prompt is blocked by safety filters
-      √ throws when the response has no content (1 ms)
-      √ does not leak the API key into the endpoint URL (2 ms)
-      √ rejects a redirect that downgraded to http (3 ms)
-      √ accepts a response that stayed on https (1 ms)
-      √ reports an aborted request as a 504 timeout (1 ms)
-      √ isRetryable for a timeout so a fallback model is tried (1 ms)
-      √ reports a network failure as status 0 and stays sanitized
-      √ treats an unparsable body as no body rather than throwing
+      √ throws when a prompt is blocked by safety filters (2 ms)
+      √ throws when the response has no content (3 ms)
+      √ explains an empty response caused by the output token limit (2 ms)
+      √ explains an empty response blocked mid-generation (2 ms)
+      √ reports a body read that stalls past the timeout as a 504 (2 ms)
+      √ does not leak the API key into the endpoint URL (3 ms)
+      √ rejects a redirect that downgraded to http (1 ms)
+      √ accepts a response that stayed on https (2 ms)
+      √ reports an aborted request as a 504 timeout (2 ms)
+      √ isRetryable for a timeout so a fallback model is tried (3 ms)
+      √ reports a network failure as status 0 and stays sanitized (1 ms)
+      √ treats an unparsable body as no body rather than throwing (1 ms)
     isRetryable
-      √ retries overload, throttling, and server errors (1 ms)
+      √ retries overload, throttling, server errors, and network failures (2 ms)
       √ does not retry hard failures (1 ms)
     generateContentWithRetry
-      √ retries a 503 on the same model and then succeeds (16 ms)
-      √ falls back to the next Flash Lite model when the first stays overloaded (15 ms)
+      √ retries a 503 on the same model and then succeeds (6 ms)
+      √ retries a network failure on the same model and then succeeds (18 ms)
+      √ rejects an empty model list with a clear error (1 ms)
+      √ falls back to the next Flash Lite model when the first stays overloaded (19 ms)
       √ tries every model in the chain before giving up (33 ms)
       √ names the attempted models in the final error (1 ms)
       √ does not retry or fall back on an invalid API key (1 ms)
@@ -140,75 +113,124 @@ PASS anp-30-quotes/test/gemini.test.js
       √ parses the JSON quote and author (1 ms)
       √ uses the inline token budget (1 ms)
       √ throws on non-JSON output (1 ms)
-      √ throws when the quote field is empty
+      √ throws when the quote field is empty (1 ms)
       √ defaults the author to Unknown when absent (1 ms)
+      √ sanitizes the quote and author so model output cannot inject markdown (1 ms)
+      √ caps oversized quote and author fields (9 ms)
+      √ parses a code-fenced JSON response (1 ms)
     generateStructuredFields
-      √ returns every requested field, trimmed (2 ms)
+      √ returns every requested field, trimmed (1 ms)
       √ sends the extended schema and default token budget (1 ms)
-      √ declares implementation as an array of strings in the schema
+      √ declares implementation as an array of strings in the schema (1 ms)
       √ wraps a bare string implementation into a one-item array
-      √ drops blank implementation steps (1 ms)
+      √ drops blank implementation steps
+      √ sanitizes and caps every field before returning it (2 ms)
       √ yields an empty array when implementation is missing (1 ms)
-      √ rejects a JSON array response (1 ms)
+      √ rejects a JSON array response
       √ rejects an object whose quote is missing or empty (1 ms)
+
+PASS anp-30-quotes/test/utils.test.js
+  utils/datetime.js
+    √ formats a compact YYMMDD_HHMMSS stamp (4 ms)
+    √ zero-pads single-digit months, days, and times (1 ms)
+    √ builds a topic + stamp note title
+    √ falls back to the default topic when the topic is blank (1 ms)
+    √ falls back instead of throwing when the topic is not a string (2 ms)
+  utils/markdown.js
+    √ builds a blockquote card with just quote and author (1 ms)
+    √ does not include a provider or source line (2 ms)
+    √ appends topic, mode, and model to the generated note
+    √ defaults the footer topic when none is given (1 ms)
+  constants prompts and genre inputs
+    √ structured prompt names the concrete topic and requests every field (2 ms)
+    √ structured prompt asks for brevity when keepSimple is set (3 ms)
+    √ inline prompt asks only for a quote and its attribution (3 ms)
+    √ genre inputs expose a dropdown and a custom text field (2 ms)
+    √ topic pool excludes the Random Topic placeholder (1 ms)
+    √ pickRandomTopic always returns a concrete genre (5 ms)
+    √ pickRandomTopic clamps out-of-range random sources (1 ms)
+    √ model options hide retired and shutting-down models (1 ms)
+    √ resolveTopic prefers the custom requirement (1 ms)
+    √ resolveTopic uses the dropdown when no custom text is given (1 ms)
+    √ Random Topic resolves to a real genre instead of the placeholder (1 ms)
+    √ an empty or custom-only selection also picks a real genre (1 ms)
+    √ resolveTopic tolerates non-string selections instead of throwing
+    √ resolveTopic sanitizes and caps the custom requirement (1 ms)
+  renderQuoteNote
+    √ renders the quote and author as a blockquote (1 ms)
+    √ renders only the analysis sections as bold parent bullets (2 ms)
+    √ nests content as sub-bullets under its parent
+    √ splits prose fields into one sub-bullet per sentence (1 ms)
+    √ keeps a single-sentence field as one sub-bullet (1 ms)
+    √ accepts a flat string for implementation
+    √ drops empty implementation steps (1 ms)
+    √ never inherits a model-formatted list or heading (2 ms)
+    √ falls back to the default topic for a blank heading (1 ms)
+    √ falls back to Unknown when the author is blank
+    √ renders a placeholder when meaning or why is empty (1 ms)
+    √ tolerates a non-string topic and non-string steps instead of throwing (1 ms)
 
 PASS anp-30-quotes/test/quotes.test.js
   api/quotes.js
     parseDummyJson
       √ normalizes a valid payload (4 ms)
       √ falls back to Unknown when the author is missing (1 ms)
-      √ returns null for malformed payloads (2 ms)
-      √ collapses newlines so provider text cannot inject markdown blocks (1 ms)
-      √ caps an oversized quote and author (1 ms)
-      √ falls back to Unknown when the author is only control characters (1 ms)
+      √ returns null for malformed payloads (1 ms)
+      √ collapses newlines so provider text cannot inject markdown blocks (6 ms)
+      √ caps an oversized quote and author (2 ms)
+      √ falls back to Unknown when the author is only control characters
     parseStoic
-      √ normalizes the { text, author } payload (1 ms)
+      √ normalizes the { text, author } payload (3 ms)
       √ returns null when the text is missing (1 ms)
     fetchRandomQuote
       √ returns a normalized quote tagged with its source (2 ms)
       √ calls the www Stoic host directly (no CORS-blocking redirect) (2 ms)
-      √ throws on an unknown provider (34 ms)
-      √ throws a readable error on a non-OK response
+      √ throws on an unknown provider (14 ms)
+      √ throws a readable error on a non-OK response (1 ms)
       √ throws when the payload cannot be parsed (1 ms)
-      √ wraps a network failure into a readable error (2 ms)
-      √ rejects a redirect that downgraded to http (2 ms)
-      √ accepts a response that stayed on https (1 ms)
+      √ throws a readable error when the body is not JSON (2 ms)
+      √ rejects a downgraded redirect even when the response is an error (2 ms)
+      √ wraps a network failure into a readable error (1 ms)
+      √ rejects a redirect that downgraded to http (1 ms)
+      √ accepts a response that stayed on https (2 ms)
       √ sanitizes provider text on the way through (1 ms)
-      √ reports an aborted request as a timeout naming the provider
+      √ reports an aborted request as a timeout naming the provider (3 ms)
 
-PASS anp-30-quotes/test/plugin.test.js (5.67 s)
+PASS anp-30-quotes/test/plugin.test.js (6.307 s)
   quotes.js plugin entry point
-    √ registers the insertText actions and the note generator (26 ms)
+    √ registers the insertText actions and the note generator (70 ms)
     DummyJSON Quote (insertText)
       √ inserts the quote and author with no provider line (4 ms)
-      √ returns the markdown when replaceSelection is unavailable (3 ms)
+      √ returns the markdown when replaceSelection is unavailable (2 ms)
       √ treats replaceSelection resolving undefined as success (1 ms)
-      √ alerts and inserts nothing when the provider fails (1 ms)
+      √ alerts and inserts nothing when the provider fails (2 ms)
     Stoic Quote (insertText)
       √ inserts a Stoic quote (1 ms)
       √ does not duplicate the provider name in the error preface (1 ms)
     AI Quote (insertText)
-      √ never prompts - it inserts immediately (2 ms)
-      √ warns and inserts nothing without an API key (1 ms)
+      √ never prompts - it inserts immediately (3 ms)
+      √ warns and inserts nothing without an API key (2 ms)
       √ requests structured JSON for a concrete topic, never the placeholder (1 ms)
-      √ alerts when Gemini fails (1624 ms)
+      √ alerts when Gemini fails (1627 ms)
     AI Quote Note (appOption)
-      √ warns and stops when no API key is configured (3 ms)
-      √ stops cleanly when the prompt is cancelled (3 ms)
-      √ reports a prompt that throws instead of rejecting the action (3 ms)
-      √ alerts exactly once when the API key is missing (5 ms)
+      √ warns and stops when no API key is configured (2 ms)
+      √ stops cleanly when the prompt is cancelled (2 ms)
+      √ reports a prompt that throws instead of rejecting the action (4 ms)
+      √ alerts exactly once when the API key is missing (2 ms)
       √ offers the model dropdown, genre dropdown, and custom field (3 ms)
-      √ requests structured fields rather than formatted markdown (1 ms)
+      √ requests structured fields rather than formatted markdown (2 ms)
       √ renders the quote as a blockquote and the analysis as nested bullets (1 ms)
       √ Random Topic sends a concrete genre, never the placeholder text (1 ms)
-      √ creates a timestamped tagged note, writes the quote, and navigates (2 ms)
-      √ uses the custom requirement in the note title (1 ms)
+      √ creates a timestamped tagged note, writes the quote, and navigates (1 ms)
+      √ uses the custom requirement in the note title
       √ falls back to a backup model when the chosen one is overloaded (804 ms)
-      √ reports a Gemini failure without creating a note (1625 ms)
+      √ reports a Gemini failure without creating a note (1615 ms)
       √ reports a note-write failure without losing the quote (3 ms)
+      √ reports a note-creation failure distinctly (1 ms)
+      √ reports a navigation failure as saved instead of losing the note (2 ms)
 
 Test Suites: 6 passed, 6 total
-Tests:       156 passed, 156 total
+Tests:       178 passed, 178 total
 Snapshots:   0 total
-Time:        7.121 s, estimated 8 s
+Time:        7.925 s
 Ran all test suites matching /anp-30-quotes/i.
