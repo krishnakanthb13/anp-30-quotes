@@ -1,0 +1,672 @@
+(() => {
+// anp-30-quotes/lib/utils/security.js
+var UNSAFE_CHARS = /[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u2028-\u202F\u2066-\u2069]/g;
+function sanitizeInline(value, maxLength = 500) {
+  if (typeof value !== "string") return "";
+  const cleaned = value.replace(UNSAFE_CHARS, " ").replace(/\s+/g, " ").trim();
+  if (cleaned.length <= maxLength) return cleaned;
+  const truncated = Array.from(cleaned).slice(0, Math.max(0, maxLength - 1)).join("");
+  return `${truncated.trimEnd()}\u2026`;
+}
+function trimText(value) {
+  return typeof value === "string" ? value.trim() : "";
+}
+function assertSecureResponseUrl(response) {
+  const finalUrl = response?.url;
+  if (typeof finalUrl !== "string" || !finalUrl) return;
+  let protocol;
+  try {
+    protocol = new URL(finalUrl).protocol;
+  } catch {
+    throw new Error("The provider returned a response with a malformed URL.");
+  }
+  if (protocol !== "https:") {
+    throw new Error("The provider redirected to an insecure (non-HTTPS) URL. Request blocked.");
+  }
+}
+
+// anp-30-quotes/lib/constants.js
+var PLUGIN_NAME = "Quotes";
+var SETTING_API_KEY = "Gemini API Key";
+var TAG_QUOTES_REPORTS = "-reports/-quotes";
+var QUOTE_PROVIDERS = {
+  DUMMY: "dummy",
+  STOIC: "stoic"
+};
+var QUOTE_PROVIDER_LABELS = {
+  [QUOTE_PROVIDERS.DUMMY]: "DummyJSON",
+  [QUOTE_PROVIDERS.STOIC]: "Stoic Quotes"
+};
+var QUOTE_ENDPOINTS = {
+  [QUOTE_PROVIDERS.DUMMY]: "https://dummyjson.com/quotes/random",
+  // Must be the `www.` host: the bare domain 307-redirects without CORS headers,
+  // which browsers reject from the plugin sandbox.
+  [QUOTE_PROVIDERS.STOIC]: "https://www.stoic-quotes.com/api/quote"
+};
+var QUOTE_TIMEOUT_MS = 12e3;
+var QUOTE_TEXT_MAX_LENGTH = 500;
+var QUOTE_AUTHOR_MAX_LENGTH = 80;
+var ERROR_MESSAGE_MAX_LENGTH = 300;
+var FALLBACK_QUOTE = "Unable to fetch quote. Please try again later.";
+var GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta";
+var GEMINI_SAFETY_SETTINGS = [
+  { category: "HARM_CATEGORY_HARASSMENT", threshold: "BLOCK_LOW_AND_ABOVE" },
+  { category: "HARM_CATEGORY_HATE_SPEECH", threshold: "BLOCK_LOW_AND_ABOVE" }
+];
+var GEMINI_MODELS = [
+  {
+    label: "Gemini 3.1 Flash Lite (15 RPM / 500 RPD) - Recommended",
+    value: "gemini-3.1-flash-lite"
+  },
+  {
+    label: "Gemini 3.5 Flash Lite (15 RPM / 500 RPD)",
+    value: "gemini-3.5-flash-lite"
+  },
+  {
+    label: "Gemini 4 Hydrogen (5 RPM / 20 RPD) - Newest",
+    value: "gemini-4-hydrogen"
+  },
+  {
+    label: "Gemini 3.8 Flash (5 RPM / 20 RPD)",
+    value: "gemini-3.8-flash"
+  },
+  {
+    label: "Gemini 3 Flash (5 RPM / 20 RPD)",
+    value: "gemini-3-flash-preview"
+  },
+  {
+    label: "Gemini 3.6 Flash (5 RPM / 20 RPD) - Legacy, shutting down Jan 28 2027",
+    value: "gemini-3.6-flash",
+    legacy: true
+  },
+  {
+    label: "Gemini 2.5 Flash Lite (10 RPM / 20 RPD) - Legacy, retired",
+    value: "gemini-2.5-flash-lite",
+    legacy: true
+  }
+];
+var DEFAULT_GEMINI_MODEL = "gemini-3.1-flash-lite";
+var GEMINI_FLASH_LITE_CHAIN = ["gemini-3.1-flash-lite", "gemini-3.5-flash-lite"];
+var GEMINI_RETRY_ATTEMPTS = 2;
+var GEMINI_RETRY_DELAY_MS = 800;
+var GEMINI_TEMPERATURE = 0.9;
+var GEMINI_MAX_OUTPUT_TOKENS = 2048;
+var GEMINI_INLINE_MAX_OUTPUT_TOKENS = 256;
+var GEMINI_TIMEOUT_MS = 45e3;
+var AI_DISCLAIMER = "Quote Generation to start with. Disclaimer: Please be aware that humans may review or read any shared content to ensure compliance, quality, and accuracy in accordance with Gemini's policies.";
+var DEFAULT_TOPIC = "Random Topic";
+var NO_STEPS_FALLBACK = "No steps returned.";
+var CUSTOM_GENRE = "custom";
+var GENRES = [
+  "Random Topic",
+  "Love",
+  "Life",
+  "Inspirational",
+  "Humor",
+  "Philosophy",
+  "Wisdom",
+  "Friendship",
+  "Romance",
+  "Happiness",
+  "Hope",
+  "Faith",
+  "Motivation",
+  "Success",
+  "Time",
+  "Relationships",
+  "Writing",
+  "Travel",
+  "Family",
+  "Courage",
+  "Change",
+  "Attitude",
+  "Forgiveness",
+  "Gratitude",
+  "Leadership",
+  "Knowledge",
+  "Freedom",
+  "Dreams",
+  "Failure",
+  "Peace"
+];
+var TOPIC_POOL = GENRES.filter((genre) => genre !== DEFAULT_TOPIC);
+function pickRandomTopic(random = Math.random) {
+  const index = Math.floor(random() * TOPIC_POOL.length);
+  return TOPIC_POOL[Math.min(index, TOPIC_POOL.length - 1)];
+}
+function buildGenreInputs() {
+  return [
+    {
+      label: "Quote Genre",
+      type: "select",
+      value: DEFAULT_TOPIC,
+      options: [
+        ...GENRES.map((genre) => ({ label: genre, value: genre })),
+        { label: "Custom\u2026", value: CUSTOM_GENRE }
+      ]
+    },
+    {
+      label: "Custom Requirement (optional - overrides the dropdown)",
+      type: "text",
+      placeholder: "Eg: Quotes about stoicism by Marcus Aurelius, short and punchy"
+    }
+  ];
+}
+function resolveTopic(genre, custom, random = Math.random) {
+  const typed = trimText(custom);
+  if (typed) return typed;
+  const selected = trimText(genre);
+  if (!selected || selected === CUSTOM_GENRE || selected === DEFAULT_TOPIC) {
+    return pickRandomTopic(random);
+  }
+  return selected;
+}
+function buildStructuredQuotePrompt({ topic, keepSimple }) {
+  const brevity = keepSimple ? "Keep the meaning and the why to one short sentence, and return 2 or 3 very short steps." : "Give the meaning and the why two or three sentences each, and return 3 or 4 steps.";
+  return `Write about the topic: ${topic}.
+
+Return:
+- quote: one memorable, original quote about the topic (under 220 characters).
+- author: the person the quote is attributed to (a real historical or contemporary figure).
+- meaning: what the quote means.
+- implementation: an array of concrete steps, each one a clear action a person could take.
+- why: why this quote exists / what it addresses.
+
+${brevity}
+Do not use markdown inside any field.`;
+}
+var EXTENDED_QUOTE_SCHEMA = {
+  type: "object",
+  properties: {
+    quote: { type: "string" },
+    author: { type: "string" },
+    meaning: { type: "string" },
+    implementation: { type: "array", items: { type: "string" } },
+    why: { type: "string" }
+  },
+  required: ["quote", "author", "meaning", "implementation", "why"]
+};
+var EXTENDED_QUOTE_FIELDS = {
+  quote: "string",
+  author: "string",
+  meaning: "string",
+  implementation: "string[]",
+  why: "string"
+};
+function buildInlineQuotePrompt({ topic }) {
+  return `Write one memorable, original quote about: ${topic}.
+Return only the quote text and the person it should be attributed to.
+Keep the quote under 220 characters. Do not add meaning, explanation, or commentary.`;
+}
+var INLINE_QUOTE_SCHEMA = {
+  type: "object",
+  properties: {
+    quote: { type: "string" },
+    author: { type: "string" }
+  },
+  required: ["quote", "author"]
+};
+
+// anp-30-quotes/lib/api/amplenote.js
+var MISSING_API_KEY_MESSAGE = 'No Gemini API key found. Add a "Gemini API Key" setting to this plugin note (get one at https://aistudio.google.com/app/apikey), then try again.';
+function getApiKey(app) {
+  const value = app?.settings?.[SETTING_API_KEY];
+  return typeof value === "string" ? value.trim() : "";
+}
+async function requireApiKey(app) {
+  const apiKey = getApiKey(app);
+  if (apiKey) return apiKey;
+  await alert(app, MISSING_API_KEY_MESSAGE, { preface: PLUGIN_NAME });
+  return null;
+}
+async function alert(app, message, options = {}) {
+  return app.alert(message, options);
+}
+async function prompt(app, message, options) {
+  return app.prompt(message, options);
+}
+async function createNote(app, name, tags) {
+  return app.createNote(name, tags);
+}
+async function insertNoteContent(app, uuid, content) {
+  return app.insertNoteContent({ uuid }, content, { atEnd: true });
+}
+async function insertMarkdownOrFallback(app, markdown) {
+  const replaceSelection = app?.context?.replaceSelection;
+  if (typeof replaceSelection === "function") {
+    try {
+      const replaced = await replaceSelection.call(app.context, markdown);
+      if (replaced !== false) return null;
+    } catch {
+    }
+  }
+  return markdown;
+}
+async function openNote(app, uuid) {
+  await app.navigate(`https://www.amplenote.com/notes/${uuid}`);
+}
+
+// anp-30-quotes/lib/api/gemini.js
+var RETRYABLE_STATUSES = /* @__PURE__ */ new Set([429, 500, 502, 503, 504]);
+var GeminiError = class extends Error {
+  /**
+   * @param {string} message - User-facing message.
+   * @param {number} status - HTTP status code (0 for network/timeout failures).
+   */
+  constructor(message, status) {
+    super(message);
+    this.name = "GeminiError";
+    this.status = status;
+  }
+};
+function isRetryable(err) {
+  return err instanceof GeminiError && RETRYABLE_STATUSES.has(err.status);
+}
+function extractText(data) {
+  const parts = data?.candidates?.[0]?.content?.parts || [];
+  const textPart = parts.find((part) => typeof part?.text === "string");
+  return textPart ? textPart.text.trim() : "";
+}
+function describeError(status, data) {
+  const apiMessage = sanitizeInline(data?.error?.message, ERROR_MESSAGE_MAX_LENGTH);
+  const blocked = sanitizeInline(data?.promptFeedback?.blockReason, QUOTE_AUTHOR_MAX_LENGTH);
+  if (status === 401 || status === 403) {
+    return 'Gemini rejected the API key. Check the "Gemini API Key" setting in the plugin note.';
+  }
+  if (status === 429) {
+    return "Gemini rate limit reached. Wait a moment or switch to a model with a higher free-tier limit.";
+  }
+  if (blocked) {
+    return `Gemini blocked this request (${blocked}). Try a different topic.`;
+  }
+  if (apiMessage) {
+    return `Gemini error ${status}: ${apiMessage}`;
+  }
+  return `Gemini request failed with status ${status}.`;
+}
+function delay(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+async function generateContent({
+  apiKey,
+  model,
+  prompt: prompt2,
+  responseSchema,
+  maxOutputTokens = GEMINI_MAX_OUTPUT_TOKENS,
+  temperature = GEMINI_TEMPERATURE,
+  timeoutMs = GEMINI_TIMEOUT_MS
+}) {
+  if (!apiKey) {
+    throw new GeminiError('No Gemini API key configured. Add a "Gemini API Key" setting to the plugin note.', 401);
+  }
+  const url = `${GEMINI_BASE_URL}/models/${encodeURIComponent(model)}:generateContent`;
+  const generationConfig = { temperature, maxOutputTokens };
+  if (responseSchema) {
+    generationConfig.responseMimeType = "application/json";
+    generationConfig.responseSchema = responseSchema;
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  let response;
+  try {
+    response = await fetch(url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-goog-api-key": apiKey
+      },
+      body: JSON.stringify({
+        contents: [{ role: "user", parts: [{ text: prompt2 }] }],
+        safetySettings: GEMINI_SAFETY_SETTINGS,
+        generationConfig
+      }),
+      signal: controller.signal
+    });
+  } catch (err) {
+    if (err?.name === "AbortError") {
+      throw new GeminiError(
+        `Gemini did not respond within ${Math.round(timeoutMs / 1e3)}s. Try again or pick a faster model.`,
+        504
+      );
+    }
+    const detail = sanitizeInline(err?.message, ERROR_MESSAGE_MAX_LENGTH);
+    throw new GeminiError(detail ? `Could not reach Gemini: ${detail}` : "Could not reach Gemini.", 0);
+  } finally {
+    clearTimeout(timer);
+  }
+  assertSecureResponseUrl(response);
+  let data = null;
+  try {
+    data = await response.json();
+  } catch {
+    data = null;
+  }
+  if (!response.ok) {
+    throw new GeminiError(describeError(response.status, data), response.status);
+  }
+  if (data?.promptFeedback?.blockReason) {
+    throw new GeminiError(describeError(response.status, data), response.status);
+  }
+  const text = extractText(data);
+  if (!text) {
+    throw new GeminiError("Gemini returned an empty response. Try a different topic or model.", response.status);
+  }
+  return text;
+}
+async function generateContentWithRetry({
+  models = GEMINI_FLASH_LITE_CHAIN,
+  attempts = GEMINI_RETRY_ATTEMPTS,
+  retryDelayMs = GEMINI_RETRY_DELAY_MS,
+  ...params
+}) {
+  let lastError = null;
+  for (const model of models) {
+    for (let attempt = 1; attempt <= attempts; attempt += 1) {
+      try {
+        return await generateContent({ ...params, model });
+      } catch (err) {
+        lastError = err;
+        if (!isRetryable(err)) throw err;
+        const hasAnotherAttempt = attempt < attempts;
+        if (hasAnotherAttempt) {
+          await delay(retryDelayMs * attempt);
+        }
+      }
+    }
+  }
+  const tried = models.join(", ");
+  throw new GeminiError(
+    `${lastError?.message || "Gemini request failed."} (Tried: ${tried}. All attempts were overloaded or rate limited.)`,
+    lastError?.status ?? 503
+  );
+}
+function parseJsonObject(raw) {
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new Error("Gemini returned a response that was not valid JSON. Try again.");
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error("Gemini returned an unexpected response shape. Try again.");
+  }
+  return parsed;
+}
+async function generateStructuredQuote({ responseSchema, ...params }) {
+  const raw = await generateContentWithRetry({
+    ...params,
+    responseSchema,
+    maxOutputTokens: GEMINI_INLINE_MAX_OUTPUT_TOKENS
+  });
+  const parsed = parseJsonObject(raw);
+  const quote = typeof parsed.quote === "string" ? parsed.quote.trim() : "";
+  const author = typeof parsed.author === "string" ? parsed.author.trim() : "";
+  if (!quote) {
+    throw new Error("Gemini returned an empty quote. Try a different topic.");
+  }
+  return { quote, author: author || "Unknown" };
+}
+function normalizeField(value, type) {
+  if (type === "string[]") {
+    const items = Array.isArray(value) ? value : [value];
+    return items.filter((item) => typeof item === "string").map((item) => item.trim()).filter(Boolean);
+  }
+  return typeof value === "string" ? value.trim() : "";
+}
+async function generateStructuredFields({ responseSchema, fields, ...params }) {
+  const raw = await generateContentWithRetry({ ...params, responseSchema });
+  const parsed = parseJsonObject(raw);
+  const result = {};
+  for (const [field, type] of Object.entries(fields)) {
+    result[field] = normalizeField(parsed[field], type);
+  }
+  if (!result.quote) {
+    throw new Error("Gemini returned an empty quote. Try a different topic.");
+  }
+  return result;
+}
+
+// anp-30-quotes/lib/api/quotes.js
+var UNKNOWN_AUTHOR = "Unknown";
+function parseDummyJson(data) {
+  if (!data || typeof data.quote !== "string" || !data.quote.trim()) return null;
+  return {
+    text: sanitizeInline(data.quote, QUOTE_TEXT_MAX_LENGTH),
+    author: sanitizeInline(data.author, QUOTE_AUTHOR_MAX_LENGTH) || UNKNOWN_AUTHOR
+  };
+}
+function parseStoic(data) {
+  if (!data || typeof data.text !== "string" || !data.text.trim()) return null;
+  return {
+    text: sanitizeInline(data.text, QUOTE_TEXT_MAX_LENGTH),
+    author: sanitizeInline(data.author, QUOTE_AUTHOR_MAX_LENGTH) || UNKNOWN_AUTHOR
+  };
+}
+var PARSERS = {
+  [QUOTE_PROVIDERS.DUMMY]: parseDummyJson,
+  [QUOTE_PROVIDERS.STOIC]: parseStoic
+};
+async function fetchRandomQuote(provider, { timeoutMs = QUOTE_TIMEOUT_MS } = {}) {
+  const endpoint = QUOTE_ENDPOINTS[provider];
+  const parse = PARSERS[provider];
+  if (!endpoint || !parse) {
+    throw new Error(`Unknown quote provider: ${provider}`);
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetch(endpoint, { signal: controller.signal });
+    if (!response.ok) {
+      throw new Error(`${QUOTE_PROVIDER_LABELS[provider]} responded with status ${response.status}.`);
+    }
+    assertSecureResponseUrl(response);
+    const data = await response.json();
+    const quote = parse(data);
+    if (!quote) {
+      throw new Error(`${QUOTE_PROVIDER_LABELS[provider]} returned an unexpected payload.`);
+    }
+    return { ...quote, source: QUOTE_PROVIDER_LABELS[provider] };
+  } catch (err) {
+    if (err?.name === "AbortError") {
+      throw new Error(`${QUOTE_PROVIDER_LABELS[provider]} timed out after ${Math.round(timeoutMs / 1e3)}s.`);
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// anp-30-quotes/lib/utils/datetime.js
+var pad = (value) => String(value).padStart(2, "0");
+function formatStamp(date = /* @__PURE__ */ new Date()) {
+  const yymmdd = `${pad(date.getFullYear() % 100)}${pad(date.getMonth() + 1)}${pad(date.getDate())}`;
+  const hhmmss = `${pad(date.getHours())}${pad(date.getMinutes())}${pad(date.getSeconds())}`;
+  return `${yymmdd}_${hhmmss}`;
+}
+function buildNoteTitle(topic, fallback, date = /* @__PURE__ */ new Date()) {
+  const subject = trimText(topic) || fallback;
+  return `${subject} \u2014 ${formatStamp(date)}`;
+}
+
+// anp-30-quotes/lib/utils/markdown.js
+function formatQuoteMarkdown(text, author) {
+  return `> \u201C${text}\u201D
+>
+> \u2014 **${author}**`;
+}
+function bullet(text, depth = 0) {
+  return `${"  ".repeat(depth)}- ${text}`;
+}
+function bulletSection(label, items) {
+  const lines = [bullet(`**${label}**`)];
+  for (const item of items) lines.push(bullet(item, 1));
+  return lines.join("\n");
+}
+function toSentences(text) {
+  return trimText(text).split(/(?<=[.!?])\s+/).map((sentence) => sentence.trim()).filter(Boolean);
+}
+function renderQuoteNote({ quote, author, meaning, implementation, why, topic }) {
+  const heading = trimText(topic) || DEFAULT_TOPIC;
+  const steps = (Array.isArray(implementation) ? implementation : [implementation]).map((step) => trimText(step)).filter(Boolean);
+  const sections = [
+    bulletSection("Meaning", toSentences(meaning)),
+    bulletSection("Implementation", steps.length ? steps : [NO_STEPS_FALLBACK]),
+    bulletSection("Why", toSentences(why))
+  ];
+  return [`### ${heading}`, "", `> \u201C${quote}\u201D`, ">", `> \u2014 **${author}**`, "", sections.join("\n\n")].join("\n");
+}
+function buildQuoteNoteMarkdown(body, { topic, keepSimple, model }) {
+  const subject = trimText(topic) || DEFAULT_TOPIC;
+  const footer = [
+    "",
+    `> Topic: ${subject}.`,
+    `> Keep It Simple: ${keepSimple}.`,
+    `> Model: ${model}.`
+  ].join("\n");
+  return `${trimText(body)}
+${footer}`;
+}
+
+// anp-30-quotes/lib/features/aiQuote.js
+async function alertFailure(app, summary, err) {
+  const detail = sanitizeInline(err?.message, ERROR_MESSAGE_MAX_LENGTH);
+  await alert(app, detail ? `${summary}
+
+${detail}` : summary, { preface: PLUGIN_NAME });
+}
+async function collectOptions(app) {
+  const result = await prompt(app, AI_DISCLAIMER, {
+    inputs: [
+      {
+        label: "Gemini Model variants",
+        type: "select",
+        options: GEMINI_MODELS.map(({ label, value }) => ({ label, value })),
+        value: DEFAULT_GEMINI_MODEL
+      },
+      ...buildGenreInputs(),
+      {
+        label: "Keep It Simple (Default: Extensive!)",
+        type: "checkbox"
+      }
+    ]
+  });
+  if (!result) return null;
+  const [model, genre, custom, keepSimple] = result;
+  return {
+    model: model || DEFAULT_GEMINI_MODEL,
+    topic: resolveTopic(genre, custom),
+    keepSimple: Boolean(keepSimple)
+  };
+}
+async function runAiQuote(app) {
+  const apiKey = await requireApiKey(app);
+  if (!apiKey) return;
+  let options;
+  try {
+    options = await collectOptions(app);
+  } catch (err) {
+    await alertFailure(app, "Could not read your quote options.", err);
+    return;
+  }
+  if (!options) {
+    await alert(app, "Operation has been cancelled. Tata! Bye Bye! Cya!", { preface: PLUGIN_NAME });
+    return;
+  }
+  await alert(app, "Operation has started. It may take a couple of seconds for it to complete!", {
+    preface: PLUGIN_NAME
+  });
+  let fields;
+  try {
+    const models = [options.model, ...GEMINI_FLASH_LITE_CHAIN.filter((m) => m !== options.model)];
+    fields = await generateStructuredFields({
+      apiKey,
+      models,
+      fields: EXTENDED_QUOTE_FIELDS,
+      responseSchema: EXTENDED_QUOTE_SCHEMA,
+      prompt: buildStructuredQuotePrompt({ topic: options.topic, keepSimple: options.keepSimple })
+    });
+  } catch (err) {
+    await alertFailure(app, "Quote generation failed.", err);
+    return;
+  }
+  const title = buildNoteTitle(options.topic, DEFAULT_TOPIC);
+  const markdown = buildQuoteNoteMarkdown(
+    renderQuoteNote({ ...fields, topic: options.topic }),
+    {
+      topic: options.topic,
+      keepSimple: options.keepSimple,
+      model: options.model
+    }
+  );
+  try {
+    const uuid = await createNote(app, title, [TAG_QUOTES_REPORTS]);
+    await insertNoteContent(app, uuid, markdown);
+    await openNote(app, uuid);
+    await alert(app, "Operation has been Completed. You can start with your Quote Exploration on the mentioned genre.", {
+      preface: PLUGIN_NAME
+    });
+  } catch (err) {
+    await alertFailure(app, "Could not save the generated quote.", err);
+  }
+}
+
+// anp-30-quotes/lib/features/inlineAiQuote.js
+async function runInlineAiQuote(app) {
+  const apiKey = await requireApiKey(app);
+  if (!apiKey) return null;
+  try {
+    const { quote, author } = await generateStructuredQuote({
+      apiKey,
+      prompt: buildInlineQuotePrompt({ topic: pickRandomTopic() }),
+      responseSchema: INLINE_QUOTE_SCHEMA
+    });
+    return await insertMarkdownOrFallback(app, formatQuoteMarkdown(quote, author));
+  } catch (err) {
+    const detail = sanitizeInline(err?.message, ERROR_MESSAGE_MAX_LENGTH);
+    await alert(app, detail ? `Quote generation failed.
+
+${detail}` : "Quote generation failed.", {
+      preface: PLUGIN_NAME
+    });
+    return null;
+  }
+}
+
+// anp-30-quotes/lib/features/randomQuote.js
+async function insertQuoteFrom(app, provider) {
+  try {
+    const quote = await fetchRandomQuote(provider);
+    return await insertMarkdownOrFallback(app, formatQuoteMarkdown(quote.text, quote.author));
+  } catch (err) {
+    const detail = sanitizeInline(err?.message, ERROR_MESSAGE_MAX_LENGTH);
+    await alert(app, detail ? `${FALLBACK_QUOTE}
+
+(${detail})` : FALLBACK_QUOTE, {
+      preface: QUOTE_PROVIDER_LABELS[provider]
+    });
+    return null;
+  }
+}
+function runDummyJsonQuote(app) {
+  return insertQuoteFrom(app, QUOTE_PROVIDERS.DUMMY);
+}
+function runStoicQuote(app) {
+  return insertQuoteFrom(app, QUOTE_PROVIDERS.STOIC);
+}
+
+// anp-30-quotes/quotes.js
+var plugin = {
+  insertText: {
+    "DummyJSON Quote": runDummyJsonQuote,
+    "Stoic Quote": runStoicQuote,
+    "AI Quote": runInlineAiQuote
+  },
+  appOption: {
+    "AI Quote Note": runAiQuote
+  }
+};
+var quotes_default = plugin;
+
+
+return quotes_default;
+})()
