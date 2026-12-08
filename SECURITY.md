@@ -4,13 +4,35 @@
 
 ## Summary
 
-| Severity    | Audit #1 | Audit #2 (current) |
-| ----------- | --------- | ------------------ |
-| 🔴 Critical | 0         | 0                  |
-| 🟡 Warning  | 4         | 0                  |
-| 🟢 Passed   | 12        | 16                 |
+| Severity    | Audit #1 | Audit #2 | Audit #3 (current) |
+| ----------- | --------- | -------- | ------------------ |
+| 🔴 Critical | 0         | 0        | 0                  |
+| 🟡 Warning  | 4         | 0        | 2 (resolved)       |
+| 🟢 Passed   | 12        | 16       | 16                 |
 
-No Critical findings in either pass. All four Warnings from Audit #1 were resolved in Audit #2 — see below.
+No Critical findings in any pass. All four Warnings from Audit #1 were resolved in Audit #2; Audit #3 (a full code audit, recorded in `ds.md`) found and resolved two hardening items plus several robustness gaps — see below.
+
+## Audit #3 (2026-12-08) — Full code audit hardening
+
+Both findings are **resolved** in this pass, along with the robustness items listed under "Additional hardening".
+
+### Resolved
+
+1. **Model output reached note markdown unsanitized** — the provider parsers ran `sanitizeInline()` but the Gemini structured fields did not: `generateStructuredQuote` / `generateStructuredFields` only trimmed, so a model answer containing newlines or markdown could break out of the blockquote/bullet layout (heading, list, or code-fence injection into the note). Defence-in-depth only — Amplenote renders markdown, and no HTML is produced — but the same class of issue as Audit #1 #3, one trust boundary further in. Now every model field is single-line collapsed and capped (`QUOTE_TEXT_MAX_LENGTH` / `QUOTE_AUTHOR_MAX_LENGTH` / `QUOTE_PROSE_MAX_LENGTH`) before rendering.
+
+2. **Free-text custom requirement flowed raw into prompt, note title, heading, and footer** — the topic is user input, so this closed the loop with #1: prompt-injected model text plus an uncapped topic could reshape a generated note. `resolveTopic` now sanitizes both inputs through `sanitizeInline(…, TOPIC_MAX_LENGTH)` (120). Prompt-injection into the *model* remains inherent to any user-supplied prompt text and is accepted — the model's output is now contained either way.
+
+### Additional hardening (robustness, from the same audit)
+
+- The Gemini `AbortController` timeout now covers the **response body read**, not just the request headers; a stalled body aborts as a 504 instead of hanging the action indefinitely.
+- The HTTPS-redirect guard in `fetchRandomQuote` runs **before** the status check, so a downgrade is reported as such even when the response also carries an error status.
+- `sanitizeInline` strips more invisible characters (soft hyphen `U+00AD`, Arabic letter mark `U+061C`, Mongolian vowel separator `U+180E`, BOM `U+FEFF`) without leaving gaps, preserves zero-width joiner/non-joiner (`U+200C`/`U+200D`) so emoji sequences and script conjuncts are not corrupted, and returns `""` instead of `"…"` for a zero cap.
+- All four Gemini harm categories (`HARASSMENT`, `HATE_SPEECH`, `SEXUALLY_EXPLICIT`, `DANGEROUS_CONTENT`) are pinned to `BLOCK_LOW_AND_ABOVE`; previously two fell back to defaults.
+
+### Verification (Audit #3)
+
+- 178/178 tests pass (was 156). New guarding tests: model-field sanitization and caps, topic sanitization/capping, body-read timeout, downgrade-on-error ordering, sanitizer charset.
+- ESLint and Prettier clean. Bundle rebuilt (24,506 bytes).
 
 ## Audit #2 (2026-12-08) — Hardening pass
 

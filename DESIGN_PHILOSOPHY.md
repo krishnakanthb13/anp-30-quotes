@@ -23,7 +23,7 @@ The first version asked Gemini to return formatted markdown and inserted whateve
 The current design inverts the responsibility. The model returns **fields** — quote, author, meaning, implementation, why — and the plugin renders every character of the note:
 
 - Output is byte-identical no matter which model answered or how many retries fired.
-- The prompt forbids markdown inside any field, so the hierarchy can only come from us.
+- The prompt forbids markdown inside any field — and the plugin enforces it: every field is collapsed to a single line and capped before rendering, so the hierarchy can only come from us.
 - `implementation` is a genuine array, so steps render as steps rather than one run-on paragraph.
 - `Keep It Simple` becomes a length instruction in the prompt, where it can actually be honoured.
 
@@ -45,6 +45,8 @@ Amplenote plugins run inside a note editor, so a thrown exception does not surfa
 
 None of these were visible without deliberately breaking something. Every one now has a test that fails if the guard is removed — because a guard that cannot fail is indistinguishable from a guard that does not work.
 
+The same principle governs partial and truncated failures: creating a note, writing its body, and opening it report distinct errors so a saved note is never misreported as lost, and a response cut off at `MAX_TOKENS` or blocked mid-generation says so directly instead of pretending the model returned nothing.
+
 ### 1.6 Trust the Provider, but Not the Bytes
 
 The quote providers are curated, public, and unauthenticated, and the plugin renders markdown rather than HTML — so this was never an XSS surface. It is still a *structure* surface: provider text is interpolated into a note we also use for headings and bullets, and a returned newline would let that text start a heading, a list, or a code fence.
@@ -54,6 +56,8 @@ Three small defenses, all in one pure module:
 - **`sanitizeInline`** collapses untrusted text to a single line and caps its length. Line breaks are removed not because they are dangerous but because they are *structural*.
 - **`assertSecureResponseUrl`** checks the final URL after redirects. Both endpoints are HTTPS today; this ensures a future redirect cannot quietly downgrade that.
 - **`trimText`** exists because user-editable settings are not guaranteed to be strings, and a `TypeError` deep inside a formatting helper is the worst kind of bug — it appears to the user as nothing at all.
+
+The same distrust applies one layer over: **model output is treated exactly like provider bytes**. A Gemini answer is not privileged because it is "ours" — the structured fields and the user's free-text requirement are sanitized through the same `sanitizeInline()` before they can reach a note, a title, or a prompt.
 
 ### 1.7 Non-Destructive by Construction
 

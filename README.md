@@ -2,11 +2,9 @@
 
 Amplenote plugin with three insert-at-cursor quote actions and one AI note generator.
 
-> **Free quotes** (DummyJSON, Stoic Quotes) need no key. **AI quotes** need a Gemini API key and
-> return structured fields rendered by the plugin, so the note layout is identical across every model.
+> **Free quotes** (DummyJSON, Stoic Quotes) need no key. **AI quotes** need a Gemini API key and return structured fields rendered by the plugin, so the note layout is identical across every model.
 >
-> 📄 **Technical details**: [CODE_DOCUMENTATION.md](CODE_DOCUMENTATION.md) · **Design rationale**:
-> [DESIGN_PHILOSOPHY.md](DESIGN_PHILOSOPHY.md) · **Security audit**: [SECURITY.md](SECURITY.md)
+> 📄 **Technical details**: [CODE_DOCUMENTATION.md](CODE_DOCUMENTATION.md) · **Design rationale**: [DESIGN_PHILOSOPHY.md](DESIGN_PHILOSOPHY.md) · **Security audit**: [SECURITY.md](SECURITY.md) · **Code audit**: [ds.md](ds.md)
 
 | Command | Type | What it does |
 | :--- | :--- | :--- |
@@ -47,7 +45,7 @@ All three `insertText` actions insert a plain blockquote with just the quote and
 
 ## Genre selection
 
-Only **AI Quote Note** (`appOption`) prompts. It presents a **genre dropdown** (Love, Life, Inspirational, Humor, Philosophy, Wisdom, …) plus a **Custom Requirement** text field. Typing in the custom field overrides the dropdown, so you can ask for something like *"quotes about stoicism by Marcus Aurelius, short and punchy"*.
+Only **AI Quote Note** (`appOption`) prompts. It presents a **genre dropdown** (Love, Life, Inspirational, Humor, Philosophy, Wisdom, …) plus a **Custom Requirement** text field. Typing in the custom field overrides the dropdown, so you can ask for something like *"quotes about stoicism by Marcus Aurelius, short and punchy"*. The custom text is sanitized to a single line and capped at 120 characters before it reaches the prompt or the note title.
 
 The **AI Quote** `insertText` action deliberately skips all prompting — it fires immediately on a randomly picked concrete genre, so you get a quote at the cursor in a single action.
 
@@ -100,7 +98,7 @@ The note layout is then rendered by `renderQuoteNote()` rather than by the model
   - Judgment, not events, creates suffering.
 ```
 
-Narrative fields (`meaning`, `why`) are split into one sub-bullet per sentence, and the prompt forbids markdown inside any field — so the hierarchy always comes from the plugin, never from the model.
+Narrative fields (`meaning`, `why`) are split into one sub-bullet per sentence, and the prompt forbids markdown inside any field — and the plugin *enforces* it: every model field is sanitized to a single line and length-capped before rendering, so model output cannot start a heading, list, or blockquote. The hierarchy always comes from the plugin, never from the model.
 
 The `Keep It Simple` checkbox becomes a length instruction inside the prompt (`one short sentence` per field vs `two or three sentences`), instead of being bolted onto already-formatted markdown.
 
@@ -118,12 +116,13 @@ gemini-3.5-flash-lite  ──attempt 1──✓  ──▶ success
 - Hard failures (bad API key, safety block) abort immediately — no pointless retries.
 - Both backups are **Flash Lite** models, which carry the highest free-tier quota (15 RPM / 500 RPD).
 - If every model is exhausted the error names the models tried.
+- A response cut off by the output token limit is reported as such, not as a generic failure.
 
 For `AI Quote Note`, your dropdown choice is tried first, then the Flash Lite backups.
 
 ## Gemini models
 
-Model IDs below are the real API values, with the free-tier limits from the original `models.md`. Models marked **Legacy** are retired or scheduled for shutdown.
+Model IDs below are the real API values, with the free-tier limits from the original `models.md`. Models marked **Legacy** are retired or scheduled for shutdown — they stay documented here but are **hidden from the in-plugin picker**, since selecting one would only fail at request time.
 
 | Model | API model ID | Free tier | Status |
 | :--- | :--- | :--- | :--- |
@@ -155,9 +154,9 @@ anp-30-quotes/
 │       ├── randomQuote.js     # DummyJSON / Stoic insert actions
 │       ├── inlineAiQuote.js   # Random topic → structured AI quote → insert
 │       └── aiQuote.js         # Model + genre prompt → structured fields → new note
-├── test/                      # 156 Jest tests (6 suites)
+├── test/                      # 178 Jest tests (6 suites)
 └── build/
-    └── quotes.compiled.js     # Production IIFE bundle (~21.8 KB)
+    └── quotes.compiled.js     # Production IIFE bundle (~24 KB)
 ```
 
 ### Note on providers
@@ -173,7 +172,7 @@ node esbuild.js 30                                                           # R
 node --experimental-vm-modules node_modules/jest/bin/jest.js anp-30-quotes   # Run tests
 ```
 
-156 tests across 6 suites, 100% pass rate. Reports are checked in alongside the tests:
+178 tests across 6 suites, 100% pass rate. Reports are checked in alongside the tests:
 
 | File | Contents |
 | :--- | :--- |
@@ -181,7 +180,7 @@ node --experimental-vm-modules node_modules/jest/bin/jest.js anp-30-quotes   # R
 | [`test/quotes.test.txt`](test/quotes.test.txt) | Plaintext equivalent |
 | [`test/quotes.test.log`](test/quotes.test.log) | Raw Jest `--verbose` output |
 
-Coverage: 99.28% statements, 92.81% branches, 100% lines. Use `--coverageReporters=text` — the default `lcov` reporter writes a `coverage/` folder relative to the repo root, not this plugin.
+Coverage: 99.04% statements, 93.67% branches, 100% lines. Use `--coverageReporters=text` — the default `lcov` reporter writes a `coverage/` folder relative to the repo root, not this plugin.
 
 ## License
 

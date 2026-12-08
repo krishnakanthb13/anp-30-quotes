@@ -1,6 +1,6 @@
 # Technical Architecture & Code Documentation: Quotes
 
-**Plugin Identifier**: `anp-30-quotes` **API References**: [dummyjson.com](https://dummyjson.com/quotes/random), [stoic-quotes.com](https://www.stoic-quotes.com/api/quote), [Gemini API](https://ai.google.dev/api/generate-content) **Bundle Target**: `build/quotes.compiled.js` (IIFE format, ~21.8 KB)
+**Plugin Identifier**: `anp-30-quotes` **API References**: [dummyjson.com](https://dummyjson.com/quotes/random), [stoic-quotes.com](https://www.stoic-quotes.com/api/quote), [Gemini API](https://ai.google.dev/api/generate-content) **Bundle Target**: `build/quotes.compiled.js` (IIFE format, ~24 KB)
 
 ---
 
@@ -23,11 +23,11 @@ Quotes integrates three independent subsystems behind four user-facing actions:
    ▼              ▼              ▼      prompt (model, genre,
 DummyJSON      Stoic        AI Quote    custom, keepSimple)
    │              │              │           │
-   ▼              ▼              ▼           ▼
-lib/api/quotes.js  ◀────────────┘     lib/api/gemini.js
-(12 s abort)                                (45 s abort)
-   │              │              │           │
-   └──────────────┴──────────────┴───────────┘
+   ▼              ▼              │           ▼
+lib/api/quotes.js                └────▶ lib/api/gemini.js
+  (12 s abort)                            (45 s abort)
+       │                                       │
+       └───────────────────┬───────────────────┘
                            │
                            ▼
               lib/utils/markdown.js  +  datetime.js
@@ -107,7 +107,7 @@ Two providers, one normalized shape. Both are unauthenticated.
 
 Both parsers route untrusted text through `sanitizeInline()` (see 2.6.1) and cap it at `QUOTE_TEXT_MAX_LENGTH` (500) / `QUOTE_AUTHOR_MAX_LENGTH` (80). A missing or fully-sanitized-away author falls back to `"Unknown"`.
 
-`fetchRandomQuote(provider, { timeoutMs })` applies a 12 s `AbortController` timeout, clears it in `finally`, verifies the post-redirect URL is still HTTPS (2.6.2), and maps `AbortError` to a readable "timed out after Ns" message.
+`fetchRandomQuote(provider, { timeoutMs })` applies a 12 s `AbortController` timeout, clears it in `finally`, verifies the post-redirect URL is still HTTPS (2.6.2) *before* the status check — a downgrading redirect is reported as such even when it also carries an error status — sends `Accept: application/json`, maps a non-JSON body to a readable "unexpected response" error instead of a raw `SyntaxError`, and maps `AbortError` to a readable "timed out after Ns" message.
 
 ### 2.4 `lib/api/gemini.js`
 
@@ -119,9 +119,11 @@ headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey }
 body:    { contents, safetySettings, generationConfig }
 ```
 
-The key travels as a **header, never a query parameter** — a key in `?key=` would leak into logs and referrers. `model` is the only interpolated URL segment and is `encodeURIComponent`-escaped.
+The key travels as a **header, never a query parameter** — a key in `?key=` would leak into logs and referrers. `model` is the only interpolated URL segment and is `encodeURIComponent`-escaped. All four harm categories (`HARASSMENT`, `HATE_SPEECH`, `SEXUALLY_EXPLICIT`, `DANGEROUS_CONTENT`) are pinned to `BLOCK_LOW_AND_ABOVE` in `safetySettings`.
 
 When `responseSchema` is supplied, `generationConfig` additionally carries `responseMimeType: "application/json"` and the schema, which is what makes the structured-output paths possible without prompt-engineering JSON.
+
+The 45 s `AbortController` timeout covers **the body read as well as the request**: the timer is cleared only after `response.json()` has resolved, so a response whose headers arrive but whose body stalls aborts as a 504 instead of hanging the action.
 
 #### `GeminiError`
 
@@ -140,16 +142,18 @@ generateContentWithRetry({ models = GEMINI_FLASH_LITE_CHAIN, attempts = 2,
                            retryDelayMs = 800, ...params })
 ```
 
-For each model, attempt up to `attempts` times with `retryDelayMs × attempt` backoff, then move to the next model. Only `isRetryable(err)` advances the loop — `429`, `500`, `502`, `503`, `504`, and status `0` — so an invalid key or a safety block aborts immediately instead of burning quota. The final error names every model tried.
+For each model, attempt up to `attempts` times with `retryDelayMs × attempt` backoff, then move to the next model. Only `isRetryable(err)` advances the loop — `429`, `500`, `502`, `503`, `504`, and status `0` (network/transport, regression-tested) — so an invalid key or a safety block aborts immediately instead of burning quota. An empty `models` list rejects up front with "No Gemini models configured." The final error names every model tried.
 
 #### Structured output paths
 
 | Function | Schema | Token budget | Returns |
 | :--- | :--- | :--- | :--- |
-| `generateStructuredQuote` | `INLINE_QUOTE_SCHEMA` | 256 | `{ quote, author }` |
+| `generateStructuredQuote` | `INLINE_QUOTE_SCHEMA` | 512 (`maxOutputTokens` overridable) | `{ quote, author }` |
 | `generateStructuredFields` | `EXTENDED_QUOTE_SCHEMA` | 2048 | all requested fields |
 
-`parseJsonObject` rejects non-objects and arrays with distinct messages. `normalizeField` handles the `string[]` type and **accepts a bare string too**, because models occasionally collapse a single-item array; it drops blanks and non-strings. `generateStructuredFields` blanks missing fields rather than failing, but an empty `quote` is treated as a hard failure since a note without a quote is worthless.
+`parseJsonObject` rejects non-objects and arrays with distinct messages and tolerates a ` ```json ` fence wrapped around the payload. `normalizeField` handles the `string[]` type and **accepts a bare string too**, because models occasionally collapse a single-item array; it drops blanks and non-strings. `generateStructuredFields` blanks missing fields rather than failing, but an empty `quote` is treated as a hard failure since a note without a quote is worthless.
+
+**Model output is untrusted and sanitized exactly like provider text**: every field goes through `sanitizeInline()` — single-line, control characters stripped, length-capped (`QUOTE_TEXT_MAX_LENGTH` 500 for `quote`, `QUOTE_AUTHOR_MAX_LENGTH` 80 for `author`, `QUOTE_PROSE_MAX_LENGTH` 800 for prose fields) — so a model answer cannot inject headings, lists, or blockquotes into the note. When a 200 response carries no text, the candidate's `finishReason` shapes the error: `MAX_TOKENS` reports the output token limit, `SAFETY`/`RECITATION` report a blocked response, anything else reports an empty response.
 
 ### 2.5 `lib/constants.js`
 
@@ -160,13 +164,15 @@ Single source of truth for configuration. Notable entries:
 | `PLUGIN_NAME` | `"Quotes"` — the `preface` on every alert. |
 | `SETTING_API_KEY` | `"Gemini API Key"` — matches the metadata table row. |
 | `TAG_QUOTES_REPORTS` | `"-reports/-quotes"` — tag on every generated note. |
-| `GENRES` / `TOPIC_POOL` / `pickRandomTopic` | 30 dropdown entries; the pool excludes the placeholder, leaving 29 concrete genres. |
-| `GEMINI_MODELS` | 7 models with real API ids and free-tier notes; `legacy: true` marks retired/shutdown. |
+| `GENRES` / `TOPIC_POOL` / `pickRandomTopic` | 30 dropdown entries; the pool excludes the placeholder, leaving 29 concrete genres. The RNG index is clamped on both ends, so an out-of-range injected source cannot yield `undefined`. |
+| `GEMINI_MODELS` / `buildModelOptions` | 7 models with real API ids and free-tier notes; `legacy: true` marks retired/shutdown. `buildModelOptions` feeds the picker and **hides legacy entries** so a retired model cannot be selected and 404 at request time. |
 | `GEMINI_FLASH_LITE_CHAIN` | `["gemini-3.1-flash-lite", "gemini-3.5-flash-lite"]` — fallback order. |
 | `EXTENDED_QUOTE_FIELDS` | Maps each field name to its type, driving `normalizeField`. |
+| `TOPIC_MAX_LENGTH` | 120 — cap on the resolved topic before it reaches the prompt, note title, heading, or footer. |
+| `NO_STEPS_FALLBACK` / `NO_PROSE_FALLBACK` | Placeholder bullets when the model returns no usable steps or prose. |
 | `*_MAX_LENGTH` | Caps for untrusted text (see 2.6). |
 
-`resolveTopic(genre, custom, random)` implements the dropdown/custom precedence: custom text wins outright; `Random Topic`, an empty value, or a bare `Custom` all resolve to a randomly picked concrete genre so the literal words "Random Topic" are never sent to a model.
+`resolveTopic(genre, custom, random)` implements the dropdown/custom precedence: custom text wins outright; `Random Topic`, an empty value, or a bare `Custom` all resolve to a randomly picked concrete genre so the literal words "Random Topic" are never sent to a model. Both inputs pass through `sanitizeInline(…, TOPIC_MAX_LENGTH)` — the custom requirement is free text and is treated like any other untrusted string.
 
 ### 2.6 `lib/utils/security.js`
 
@@ -174,13 +180,13 @@ Three pure defenses against untrusted input. This module is 100% covered by test
 
 #### 2.6.1 `sanitizeInline(value, maxLength)` — 2.6.1
 
-1. Non-strings → `""`.
-2. Strip C0/C1 control characters, bidi overrides (`U+200B–200F`, `U+2066–2069`), and line/paragraph separators (`U+2028`/`U+2029`), replacing each with a space.
-3. Collapse all whitespace runs to single spaces.
+1. Non-strings → `""`. A `maxLength` of 0 or less → `""` (never a bare `"…"`).
+2. Strip invisible formatting characters outright — soft hyphen (`U+00AD`), Arabic letter mark (`U+061C`), Mongolian vowel separator (`U+180E`), zero-width space (`U+200B`), BOM (`U+FEFF`). These are *removed* rather than spaced, so `co­operate` stays `cooperate`.
+3. Replace C0/C1 control characters, bidi overrides (`U+200E`/`U+200F`, `U+2028–202F`, `U+2066–2069`), and line/paragraph separators with a space. Zero-width joiner/non-joiner (`U+200C`/`U+200D`) are deliberately **kept**: they carry meaning in emoji sequences and several scripts.
+4. Collapse all whitespace runs to single spaces.
+5. If over the cap, slice on **code points** via `Array.from(...)`, not UTF-16 units. A plain `.slice()` splits emoji surrogate pairs in half and renders as mojibake (verified: `maxLength` 2, 4 and 6 produced lone surrogates before the fix).
 
 **Every line break is removed deliberately.** Provider text is interpolated into note markdown, where a newline starts a new block — a heading, list, or code fence. Collapsing it means the text can only ever be content, never structure.
-
-4. If over the cap, slice on **code points** via `Array.from(...)`, not UTF-16 units. A plain `.slice()` splits emoji surrogate pairs in half and renders as mojibake (verified: `maxLength` 2, 4 and 6 produced lone surrogates before the fix).
 
 #### 2.6.2 `assertSecureResponseUrl(response)`
 
@@ -218,9 +224,9 @@ Typeof-guarded `.trim()`. The `(value || "").trim()` idiom throws a `TypeError` 
   - Judgment, not events, creates suffering.
 ```
 
-- The quote is a **blockquote**; the analysis sections are **bold bullets** with content nested as two-space sub-bullets.
+- The quote is a **blockquote**; the analysis sections are **bold bullets** with content nested as two-space sub-bullets. A blank author renders `Unknown`.
 - `implementation` is a genuine array, so each entry is one step. Empty entries are dropped; an empty list renders `NO_STEPS_FALLBACK`.
-- Prose fields (`meaning`, `why`) are split into one sub-bullet per sentence by `toSentences`, keeping granularity consistent without asking the model for list structure.
+- Prose fields (`meaning`, `why`) are split into one sub-bullet per sentence by `toSentences`, keeping granularity consistent without asking the model for list structure. `toSentences` deliberately avoids regex lookbehind — older Safari builds reject `(?<=…)` at parse time, which would take the whole bundle down, not just the helper. An empty prose field renders `NO_PROSE_FALLBACK`.
 
 ### 2.8 `lib/utils/datetime.js`
 
@@ -232,9 +238,9 @@ Typeof-guarded `.trim()`. The `(value || "").trim()` idiom throws a `TypeError` 
 | :--- | :--- |
 | `randomQuote.js` | One exported action per provider. Fetch → format → insert. Failure alerts `FALLBACK_QUOTE` plus the sanitized detail, with the **provider** as the preface. |
 | `inlineAiQuote.js` | Prompt-free. `pickRandomTopic()` → structured quote → insert. Deliberately asks nothing so it stays a single click. |
-| `aiQuote.js` | `requireApiKey` → `collectOptions` (model select, genre select, custom text, `Keep It Simple`) → `generateStructuredFields` → `renderQuoteNote` → `createNote` + `insertNoteContent` + `openNote`. |
+| `aiQuote.js` | `requireApiKey` → `collectOptions` (model select — legacy models hidden, genre select, custom text, `Keep It Simple`) → `generateStructuredFields` → `renderQuoteNote` → `createNote` + `insertNoteContent` + `openNote`. |
 
-`aiQuote.js` wraps `collectOptions` in `try/catch`. That call is `app.prompt`; an unguarded rejection would escape as an unhandled promise rejection and the action would silently do nothing. All error alerts route through one `alertFailure(app, summary, err)` helper that sanitizes the upstream message before display.
+`aiQuote.js` wraps `collectOptions` in `try/catch`. That call is `app.prompt`; an unguarded rejection would escape as an unhandled promise rejection and the action would silently do nothing. All error alerts route through one `alertFailure(app, summary, err)` helper that sanitizes the upstream message before display. The save phase is split from navigation: a note-create failure says so, a write failure names the created note UUID, and a navigation failure reports "Quote saved, but the note could not be opened." instead of claiming the save failed.
 
 ---
 
@@ -245,28 +251,31 @@ Typeof-guarded `.trim()`. The `(value || "").trim()` idiom throws a `TypeError` 
 | No API key | Single alert, action returns. Free providers unaffected. |
 | Prompt cancelled | "Operation has been cancelled", no note created. |
 | Prompt rejects | Caught, alerted as "Could not read your quote options." |
-| Gemini 429/5xx | Retried, then next Flash Lite model; final error names models tried. |
+| Gemini 429/5xx/network | Retried (status `0` included), then next Flash Lite model; final error names models tried. |
 | Gemini 400/401/403/safety block | Aborts immediately — no wasted retries. |
+| Gemini `MAX_TOKENS` / mid-generation block | Named error ("output token limit" / "blocked this response") instead of a generic empty response. |
 | Provider timeout | `AbortError` → "timed out after Ns". |
-| Provider HTTP error / bad payload | Named provider in the message. |
-| Non-HTTPS redirect | Request blocked. |
-| Model returns invalid/empty JSON | Distinct messages; empty `quote` is a hard failure. |
-| `createNote` ok but write fails | "Could not save the generated quote.", no navigation. |
+| Provider HTTP error / bad payload | Named provider in the message; a non-JSON body maps to "unexpected response". |
+| Non-HTTPS redirect | Request blocked, checked before the status code. |
+| Model returns invalid/empty JSON | Distinct messages; a ` ```json ` fence is unwrapped first; empty `quote` is a hard failure. |
+| `createNote` fails | "Could not create the quote note.", no write attempted. |
+| `createNote` ok but write fails | Names the note UUID, no navigation. |
+| Save ok but `openNote` fails | "Quote saved, but the note could not be opened." |
 
 ---
 
 ## 4. Test Suite & Verification
 
-Six suites, **156 tests, 100% pass rate.** Coverage: 99.28% statements, 92.81% branches, 100% lines; `lib/utils/security.js` is 100% across all four metrics.
+Six suites, **178 tests, 100% pass rate.** Coverage: 99.04% statements, 93.67% branches, 100% lines; `lib/utils/security.js` is 100% across all four metrics.
 
 | Suite | Tests | Focus |
 | :--- | ----: | :--- |
-| `gemini.test.js` | 44 | REST client, retry/fallback, structured output, redirect, timeout |
-| `utils.test.js` | 30 | Datetime, markdown rendering, genres, prompts |
-| `plugin.test.js` | 24 | Entry actions and both AI flows end-to-end |
+| `gemini.test.js` | 53 | REST client, retry/fallback, structured output, redirect, timeout |
+| `utils.test.js` | 35 | Datetime, markdown rendering, genres, prompts |
+| `plugin.test.js` | 26 | Entry actions and both AI flows end-to-end |
+| `security.test.js` | 23 | `sanitizeInline`, `trimText`, `assertSecureResponseUrl` |
+| `quotes.test.js` | 20 | Provider parsers, sanitizing, timeouts, redirect |
 | `amplenote.test.js` | 21 | `app.*` wrappers, `requireApiKey`, `insertMarkdownOrFallback` |
-| `security.test.js` | 19 | `sanitizeInline`, `trimText`, `assertSecureResponseUrl` |
-| `quotes.test.js` | 18 | Provider parsers, sanitizing, timeouts, redirect |
 
 ```bash
 node --experimental-vm-modules node_modules/jest/bin/jest.js anp-30-quotes
@@ -282,3 +291,10 @@ Bugs found and fixed by this suite, each now guarded by a regression test:
 - Unhandled rejection when `app.prompt` threw.
 - `getApiKey()` throwing on a non-string setting.
 - `sanitizeInline()` splitting surrogate pairs.
+- Network failures (status `0`) never retried despite every doc claiming they were.
+- Gemini model output reaching note markdown unsanitized (injection surface).
+- Uncapped, unsanitized custom requirement flowing into prompt, title, heading, and footer.
+- The Gemini timeout not covering the response body read.
+- `MAX_TOKENS` truncation misreported as an empty response.
+
+The full audit that produced the last five fixes is recorded in [`ds.md`](ds.md).
