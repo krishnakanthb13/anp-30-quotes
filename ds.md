@@ -126,3 +126,45 @@ Overall: the code was already defensively written — provider payloads sanitize
 - Source fixes: `lib/constants.js`, `lib/utils/security.js`, `lib/utils/markdown.js`, `lib/api/gemini.js`, `lib/api/quotes.js`, `lib/features/aiQuote.js`, `package.json`.
 - Validation: `npm test` 178/178 (6 suites), coverage 99.04% stmts / 93.67% branch / 100% lines (`security.js` 100/100/100/100), `eslint` + `prettier --check` clean, bundle rebuilt and spot-checked for the new code paths.
 - Docs/reports updated: `README.md`, `CODE_DOCUMENTATION.md`, `DESIGN_PHILOSOPHY.md`, `SECURITY.md` (Audit #3), `test/quotes.test.md`, `test/quotes.test.txt`, `test/quotes.test.log` (regenerated from `jest --verbose`).
+
+---
+
+## Cross-Plugin Sync Pass (2026-12-09 · `v0.0.14`–`v0.0.18`)
+
+Hardened `anp-30-quotes` to full parity across Gemini transport, prompt/Markdown security, host coercion, and transactional note UX:
+
+- **Critical Reliability Fixes (`v0.0.14`):**
+  - Added `warrantsModelFallback(err)` (`404` and `400` matching `/not found|not supported/i`) in `lib/api/gemini.js` so retired/unknown models fall back through `GEMINI_FLASH_LITE_CHAIN` instead of throwing immediately.
+  - Added `GEMINI_TOTAL_TIMEOUT_MS` (`90,000 ms`) overall deadline in `lib/constants.js` and `generateContentWithRetry()`, clamping per-attempt timeouts to `Math.min(timeoutMs, remaining)`.
+  - Added `part?.thought !== true` filtering in `extractText()` so thinking summaries never leak into JSON parsing.
+  - Added `onModelUsed` tracking in `generateContentWithRetry()` and updated `lib/features/aiQuote.js` so the note footer stamps `${modelUsed} (fallback from ${options.model})` when a backup model succeeds.
+- **Transport, Coercion & Security Hardening (`v0.0.14`–`v0.0.15`):**
+  - Added `assertHttpsUrl(url)` pre-fetch validation (`lib/utils/security.js` + `gemini.js`), `withTimeout(response.json(), remaining)` body-read guard, `parseRetryAfter()` (`429` `Retry-After` capped at `GEMINI_MAX_RETRY_DELAY_MS = 15,000 ms`), and `504` fast-failover.
+  - Added `lib/utils/coerce.js` (`normalizePromptResult`, `toBoolean`) so `collectOptions()` handles array, label-keyed object, and string-boolean host responses.
+  - Added `<topic>` tag prompt-injection isolation (`<>` stripped + subject-matter-only instruction) in `buildStructuredQuotePrompt` and `buildInlineQuotePrompt`, and escaped all rendered note fields via `escapeMarkdownInline()` in `lib/utils/markdown.js`.
+- **UX & Verification (`v0.0.14`, `v0.0.16`–`v0.0.18`):**
+  - Added `requireAppMethod`, non-blocking `setStatus()` (replacing the modal `"Operation has started..."` alert), `encodeURIComponent(uuid)` in `openNote`, and transactional `deleteNote()` rollback in `aiQuote.js` on `insertNoteContent` failure.
+  - Verified **6 suites / 179 tests passing**, ESLint clean, `build/quotes.compiled.js` rebuilt, and `README.md`, `CODE_DOCUMENTATION.md`, `DESIGN_PHILOSOPHY.md`, `SECURITY.md`, and `test/quotes.test.{log,md,txt}` updated.
+
+### Sync Checklist (Phases 1–3)
+
+#### Phase 1: Critical Reliability & Bug Fixes (Completed)
+- [x] **`anp-30`**: Add `warrantsModelFallback` (404 & 400 "not found/supported") to `lib/api/gemini.js`.
+- [x] **`anp-30` & `anp-31`**: Add `GEMINI_TOTAL_TIMEOUT_MS` / `totalBudgetMs` (90s) deadline + `Math.min(perAttemptTimeoutMs, remaining)` to `generateContentWithRetry`.
+- [x] **`anp-30` & `anp-33`**: Add `part?.thought !== true` filter to `extractText` in `lib/api/gemini.js`.
+- [x] **`anp-30` & `anp-33`**: Log `${modelUsed} (fallback from ${options.model})` in the note footer when fallback occurs.
+- [x] **`anp-32`**: Fix `buildInputNotices` to count `Array.from(sanitizeInline(custom, Number.MAX_SAFE_INTEGER)).length` instead of UTF-16 `.length`.
+
+#### Phase 2: Transport, Security & Coercion Parity (Completed)
+- [x] **`anp-30`, `anp-31`, `anp-33`**: Port `withTimeout(response.json(), remaining)` and `parseRetryAfter` (429 `Retry-After` header) from `anp-32`.
+- [x] **`anp-30`, `anp-31`, `anp-32`**: Exclude `504` from same-model retry so timeouts advance immediately to the next model (from `anp-33`).
+- [x] **`anp-30`, `anp-31`, `anp-33`**: Port `lib/utils/coerce.js` (`normalizePromptResult` + `toBoolean`) and `requireAppMethod` + `assertHttpsUrl` from `anp-32`.
+- [x] **`anp-30` & `anp-33`**: Add `<topic>` tag wrapping + `<>` stripping + anti-injection instruction to prompt builders (from `anp-31`/`anp-32`).
+- [x] **`anp-30`, `anp-31`, `anp-32`**: Standardize Markdown escaping (`escapeMarkdownInline` in `anp-30`/`anp-32`/`anp-33`, and `escapeMarkdown(safeModel)` in `anp-31`).
+
+#### Phase 3: UX & Workspace Polish (Completed)
+- [x] **`anp-30`, `anp-31`, `anp-32`**: Replace blocking modal `alert(STATUS_MESSAGES.started)` with non-blocking `setStatus(app, ...)` and add `deleteNote` rollback on failed `insertNoteContent` (from `anp-33`).
+- [x] **`anp-30`, `anp-31`, `anp-32`**: Add `encodeURIComponent(safeUuid)` in `openNote` (from `anp-33`).
+- [x] **`anp-33`**: Remove `console.error` from `amplenote.js` for zero-console parity.
+- [x] **`anp-31`, `anp-32`, `anp-33`**: Add local `package.json` (matching `anp-30`) so `npm test` / `npm run build` work cleanly per folder.
+- [x] **All 4**: Update docs (`CODE_DOCUMENTATION.md`, `SECURITY.md`, `README.md`, `DESIGN_PHILOSOPHY.md`), test logs/reports (`.test.{log,md,txt}`), and compiled bundles (`build/*.compiled.js`).
