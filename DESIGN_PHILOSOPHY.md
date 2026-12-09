@@ -31,7 +31,7 @@ The current design inverts the responsibility. The model returns **fields** — 
 
 Gemini returns `503 — this model is currently experiencing high demand` often enough that treating it as fatal would make the plugin feel broken. But not every failure deserves a retry: an invalid API key will fail identically every time, and burning three attempts on it wastes the user's time and our quota.
 
-So retries are **status-aware**. `429`, `5xx`, and transport failures retry and then advance to the next Flash Lite model, chosen because they carry the most generous free-tier quota. A `400`, `401`, `403`, or a safety block aborts on the first response — those will not improve.
+So retries are **status-aware**. `429`, `5xx`, and transport failures retry and then advance to the next Flash Lite model, chosen because they carry the most generous free-tier quota. `404`, model-unsupported `400`, and `504` timeouts advance immediately to the next fallback model, while `401`, `403`, or a safety block aborts on the first response — those will not improve. `GEMINI_TOTAL_TIMEOUT_MS` (90 s) caps the overall operation across all models.
 
 The final error names every model attempted, because "quote generation failed" with no detail is indistinguishable from a bug in our own code.
 
@@ -61,7 +61,7 @@ The same distrust applies one layer over: **model output is treated exactly like
 
 ### 1.7 Non-Destructive by Construction
 
-The plugin only ever *creates* — it calls `createNote`, `insertNoteContent`, `navigate`, and `context.replaceSelection`. It never deletes, moves, or overwrites an existing note. Notes are written under a dedicated `-reports/-quotes` tag, and titles carry a `YYMMDD_HHMMSS` stamp, so repeated runs on the same genre accumulate rather than collide.
+The plugin only ever *creates* — it calls `createNote`, `insertNoteContent`, `navigate`, and `context.replaceSelection` (and `deleteNote` solely to roll back a newly created empty note if `insertNoteContent` fails). It never deletes, moves, or overwrites an existing note. Notes are written under a dedicated `-reports/-quotes` tag, and titles carry a `YYMMDD_HHMMSS` stamp, so repeated runs on the same genre accumulate rather than collide.
 
 ### 1.8 Two Providers, Because One Was Dead
 

@@ -101,5 +101,7 @@ These were flagged rather than auto-fixed, per the skill's rule for warnings. No
 - **No `process.env` or `.env` access.** No secrets file is read at runtime.
 - **Zero third-party runtime dependencies.** `package.json` declares no `dependencies`/`devDependencies`; the plugin relies solely on the host `app` API and `fetch`.
 - **Dependency advisories are dev-only and non-blocking.** Root `npm audit`: 19 moderate, 0 high, 0 critical — all in the root Jest toolchain, none reachable from this plugin's runtime.
-- **Network calls are bounded.** Both clients apply an `AbortController` timeout (12 s quotes, 45 s Gemini) and `clearTimeout` in `finally`, preventing hung requests.
-- **No destructive host operations.** The plugin only calls `alert`, `prompt`, `createNote`, `insertNoteContent`, `navigate`, and `context.replaceSelection`. It never deletes, moves, or overwrites existing notes.
+- **Pre-fetch & post-redirect HTTPS enforcement.** `assertHttpsUrl()` validates the request URL before `fetch` is called, and `assertSecureResponseUrl()` verifies the final redirected URL is `https:`.
+- **Prompt & Markdown injection containment.** Topics are stripped of `<>` and wrapped in `<topic>` tags; all rendered values pass through `escapeMarkdownInline()` in `lib/utils/markdown.js`.
+- **Bounded network calls & rate limits.** `generateContent()` bounds `response.json()` via `withTimeout()`, honors `429` `Retry-After` headers (capped at `15,000 ms`), and `generateContentWithRetry()` enforces a `90,000 ms` total deadline (`GEMINI_TOTAL_TIMEOUT_MS`).
+- **Transactional orphan cleanup.** `aiQuote.js` best-effort deletes a newly created note via `deleteNote()` if `insertNoteContent()` fails; it never deletes or modifies existing notes.

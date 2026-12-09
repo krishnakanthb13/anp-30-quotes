@@ -70,7 +70,8 @@ Thin, honest wrappers over the host interface:
 | :--- | :--- |
 | `getApiKey(app)` | Reads `app.settings["Gemini API Key"]`. Typeof-guarded — returns `""` for a non-string setting rather than throwing. |
 | `requireApiKey(app)` | `getApiKey` + a single alert when absent. Returns `null` so callers can `if (!apiKey) return;`. |
-| `alert` / `prompt` / `createNote` / `insertNoteContent` / `openNote` | Pass-throughs. |
+| `alert` / `prompt` / `createNote` / `insertNoteContent` / `deleteNote` / `openNote` | Guarded via `requireAppMethod(app, method)`; `openNote` URL-encodes `uuid`. |
+| `setStatus(app, message)` | Best-effort non-blocking status bar update via `app.context.setStatus`. |
 | `insertMarkdownOrFallback(app, markdown)` | See 2.2.1. |
 
 #### 2.2.1 The `insertMarkdownOrFallback` contract
@@ -123,7 +124,7 @@ The key travels as a **header, never a query parameter** — a key in `?key=` wo
 
 When `responseSchema` is supplied, `generationConfig` additionally carries `responseMimeType: "application/json"` and the schema, which is what makes the structured-output paths possible without prompt-engineering JSON.
 
-The 45 s `AbortController` timeout covers **the body read as well as the request**: the timer is cleared only after `response.json()` has resolved, so a response whose headers arrive but whose body stalls aborts as a 504 instead of hanging the action.
+The 45 s `AbortController` timeout covers **the body read as well as the request**: `withTimeout(response.json(), remaining, …)` bounds the body read to the remaining attempt budget even if the host ignores `AbortController` mid-body, and `assertHttpsUrl(url)` validates the request URL before `fetch` is called.
 
 #### `GeminiError`
 
@@ -139,10 +140,10 @@ Status `0` means the request never completed (network/transport). Status `504` c
 
 ```javascript
 generateContentWithRetry({ models = GEMINI_FLASH_LITE_CHAIN, attempts = 2,
-                           retryDelayMs = 800, ...params })
+                           retryDelayMs = 800, totalTimeoutMs = 90000, ...params })
 ```
 
-For each model, attempt up to `attempts` times with `retryDelayMs × attempt` backoff, then move to the next model. Only `isRetryable(err)` advances the loop — `429`, `500`, `502`, `503`, `504`, and status `0` (network/transport, regression-tested) — so an invalid key or a safety block aborts immediately instead of burning quota. An empty `models` list rejects up front with "No Gemini models configured." The final error names every model tried.
+For each model, attempt up to `attempts` times with `retryDelayMs × attempt` backoff (respecting `429` `Retry-After` headers via `parseRetryAfter()`, capped at `GEMINI_MAX_RETRY_DELAY_MS` 15 s) under a `90 s` overall deadline (`GEMINI_TOTAL_TIMEOUT_MS`), then move to the next model. `404` / model-unsupported `400` (`warrantsModelFallback`) and `504` timeouts advance immediately to the next fallback model; only `isRetryable(err)` advances the retry loop (`429`, `500`, `502`, `503`, `504`, and status `0`), while invalid keys or safety blocks abort immediately. `extractText` skips `thought: true` summary parts and joins all text parts. An empty `models` list rejects up front with "No Gemini models configured." The final error names every model tried.
 
 #### Structured output paths
 
@@ -153,7 +154,7 @@ For each model, attempt up to `attempts` times with `retryDelayMs × attempt` ba
 
 `parseJsonObject` rejects non-objects and arrays with distinct messages and tolerates a ` ```json ` fence wrapped around the payload. `normalizeField` handles the `string[]` type and **accepts a bare string too**, because models occasionally collapse a single-item array; it drops blanks and non-strings. `generateStructuredFields` blanks missing fields rather than failing, but an empty `quote` is treated as a hard failure since a note without a quote is worthless.
 
-**Model output is untrusted and sanitized exactly like provider text**: every field goes through `sanitizeInline()` — single-line, control characters stripped, length-capped (`QUOTE_TEXT_MAX_LENGTH` 500 for `quote`, `QUOTE_AUTHOR_MAX_LENGTH` 80 for `author`, `QUOTE_PROSE_MAX_LENGTH` 800 for prose fields) — so a model answer cannot inject headings, lists, or blockquotes into the note. When a 200 response carries no text, the candidate's `finishReason` shapes the error: `MAX_TOKENS` reports the output token limit, `SAFETY`/`RECITATION` report a blocked response, anything else reports an empty response.
+**Model output and user topics are untrusted**: `buildStructuredQuotePrompt` and `buildInlineQuotePrompt` strip angle brackets and wrap the topic in `<topic>` tags with explicit subject-matter-only instructions. Every returned field goes through `sanitizeInline()` and `escapeMarkdownInline()` in `lib/utils/markdown.js`, neutralizing headings, lists, links, images, and raw HTML. When a 200 response carries no text, the candidate's `finishReason` shapes the error: `MAX_TOKENS` reports the output token limit, `SAFETY`/`RECITATION` report a blocked response, anything else reports an empty response.
 
 ### 2.5 `lib/constants.js`
 
@@ -238,7 +239,7 @@ Typeof-guarded `.trim()`. The `(value || "").trim()` idiom throws a `TypeError` 
 | :--- | :--- |
 | `randomQuote.js` | One exported action per provider. Fetch → format → insert. Failure alerts `FALLBACK_QUOTE` plus the sanitized detail, with the **provider** as the preface. |
 | `inlineAiQuote.js` | Prompt-free. `pickRandomTopic()` → structured quote → insert. Deliberately asks nothing so it stays a single click. |
-| `aiQuote.js` | `requireApiKey` → `collectOptions` (model select — legacy models hidden, genre select, custom text, `Keep It Simple`) → `generateStructuredFields` → `renderQuoteNote` → `createNote` + `insertNoteContent` + `openNote`. |
+| `aiQuote.js` | `requireApiKey` → `collectOptions` (normalized via `lib/utils/coerce.js` `normalizePromptResult` + `toBoolean`) → `setStatus` progress → `generateStructuredFields` (tracking `modelUsed` for the footer) → `renderQuoteNote` → `createNote` + `insertNoteContent` (with `deleteNote` rollback on write failure) + `openNote`. |
 
 `aiQuote.js` wraps `collectOptions` in `try/catch`. That call is `app.prompt`; an unguarded rejection would escape as an unhandled promise rejection and the action would silently do nothing. All error alerts route through one `alertFailure(app, summary, err)` helper that sanitizes the upstream message before display. The save phase is split from navigation: a note-create failure says so, a write failure names the created note UUID, and a navigation failure reports "Quote saved, but the note could not be opened." instead of claiming the save failed.
 
@@ -266,7 +267,7 @@ Typeof-guarded `.trim()`. The `(value || "").trim()` idiom throws a `TypeError` 
 
 ## 4. Test Suite & Verification
 
-Six suites, **178 tests, 100% pass rate.** Coverage: 99.04% statements, 93.67% branches, 100% lines; `lib/utils/security.js` is 100% across all four metrics.
+Six suites, **179 tests, 100% pass rate** (including `coerce.js`, `warrantsModelFallback`, `parseRetryAfter`, `escapeMarkdownInline`, `modelUsed` fallback footer, and `deleteNote` rollback coverage).
 
 | Suite | Tests | Focus |
 | :--- | ----: | :--- |

@@ -162,7 +162,7 @@ anp-30-quotes/
 │       ├── randomQuote.js     # DummyJSON / Stoic insert actions
 │       ├── inlineAiQuote.js   # Random topic → structured AI quote → insert
 │       └── aiQuote.js         # Model + genre prompt → structured fields → new note
-├── test/                      # 178 Jest tests (6 suites)
+├── test/                      # 179 Jest tests (6 suites)
 └── build/
     └── quotes.compiled.js     # Production IIFE bundle (~24 KB)
 ```
@@ -180,7 +180,7 @@ node esbuild.js 30                                                           # R
 node --experimental-vm-modules node_modules/jest/bin/jest.js anp-30-quotes   # Run tests
 ```
 
-178 tests across 6 suites, 100% pass rate. Reports are checked in alongside the tests:
+179 tests across 6 suites, 100% pass rate. Reports are checked in alongside the tests:
 
 | File | Contents |
 | :--- | :--- |
