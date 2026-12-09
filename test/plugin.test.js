@@ -140,7 +140,7 @@ describe("quotes.js plugin entry point", () => {
 
       const promptText = JSON.parse(global.fetch.mock.calls[0][1].body).contents[0].parts[0].text;
       expect(promptText).not.toContain("Random Topic");
-      expect(promptText).toMatch(/about: .+/);
+      expect(promptText).toMatch(/<topic>.+<\/topic>/);
     });
 
     test("alerts when Gemini fails", async () => {
@@ -369,6 +369,35 @@ describe("quotes.js plugin entry point", () => {
 
       expect(app.insertNoteContent).toHaveBeenCalled();
       expect(app.alert.mock.calls.at(-1)[0]).toContain("Quote saved, but the note could not be opened.");
+    });
+
+    test("logs fallback model in footer and deletes empty note on insert failure", async () => {
+      global.fetch = jest
+        .fn()
+        .mockResolvedValueOnce({
+          ok: false,
+          status: 404,
+          url: "https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:generateContent",
+          json: async () => ({ error: { message: "models/gemini-4-hydrogen is not found" } })
+        })
+        .mockResolvedValueOnce({
+          ok: true,
+          status: 200,
+          url: "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent",
+          json: async () => ({ candidates: [{ content: { parts: [{ text: JSON.stringify(NOTE_FIELDS) }] } }] })
+        });
+      const app = createMockApp();
+      app.deleteNote = jest.fn().mockResolvedValue(true);
+      app.prompt.mockResolvedValue(["gemini-4-hydrogen", "Love", "", "false"]);
+      app.insertNoteContent.mockRejectedValue(new Error("write failed"));
+
+      await plugin.appOption["AI Quote Note"](app);
+
+      expect(app.deleteNote).toHaveBeenCalledWith({ uuid: "note-uuid" });
+      expect(app.insertNoteContent.mock.calls[0][1]).toContain(
+        "> Model: gemini-3.1-flash-lite \\(fallback from gemini-4-hydrogen\\)."
+      );
+      expect(app.alert.mock.calls.at(-1)[0]).toContain("The empty note was removed.");
     });
   });
 });
